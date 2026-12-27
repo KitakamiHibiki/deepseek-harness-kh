@@ -251,10 +251,17 @@
 .changeList {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   margin: 0;
   padding: 8px;
   list-style: none;
+}
+
+.historyList {
+  gap: 0;
+}
+
+.changeList {
+  gap: 2px;
 }
 
 .historyRow,
@@ -264,10 +271,12 @@
 
 .historyRow {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
   width: 100%;
-  padding: 10px 12px;
+  height: 56px;
+  padding: 0 12px 0 4px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -276,22 +285,66 @@
   cursor: pointer;
 }
 
+.graph {
+  display: block;
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.graphPath {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.graphNode {
+  fill: currentColor;
+}
+
+.lane0 {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.lane1 {
+  color: var(--dsw-alias-state-done-primary);
+}
+
+.lane2 {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.lane3 {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.lane4 {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.commitText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .commitSubject {
-  display: -webkit-box;
+  min-width: 0;
   overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   font-weight: 500;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .commitMeta,
 .commitDetailMeta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
   min-width: 0;
@@ -300,8 +353,19 @@
   line-height: 18px;
 }
 
+.commitMeta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.commitDetailMeta {
+  flex-wrap: wrap;
+}
+
 .commitHash,
 .detailHash {
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
   font-family: var(--ds-font-family-code);
   font-size: 11px;
@@ -309,8 +373,16 @@
 }
 
 .commitAuthor {
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commitMeta time {
+  flex: none;
+  white-space: nowrap;
 }
 
 .selectedRow {
@@ -319,13 +391,15 @@
 
 @media (hover: hover) {
   .historyRow:hover,
-  .changeItem:hover {
+  .changeItem:hover,
+  .fileRow:hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 
 .historyRow:focus-visible,
-.changeSelect:focus-visible {
+.changeSelect:focus-visible,
+.fileRow:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
@@ -607,6 +681,157 @@
 
 .previousDetail {
   margin: -2px 0 12px;
+}
+
+.commitFiles {
+  container-type: inline-size;
+  min-width: 0;
+  margin-top: 18px;
+}
+
+.filesHeading {
+  margin: 0 0 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.commitBrowser {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  min-width: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+}
+
+.fileList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-height: 56vh;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+  border-right: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-width: 9px;
+  --dsh-scrollbar-thumb-border: 2px;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.commitFilePath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileRow > :last-child {
+  flex: none;
+}
+
+.fileDiffPane {
+  min-width: 0;
+  max-height: 56vh;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-width: 9px;
+  --dsh-scrollbar-thumb-border: 2px;
+}
+
+.fileDiffPlaceholder,
+.fileDiffState {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.fileDiffPlaceholder {
+  flex-direction: column;
+}
+
+.fileDiffPlaceholder p {
+  margin: 0;
+}
+
+.fileDiffState {
+  flex-direction: row;
+}
+
+.fileDiffHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.fileDiffPath {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.fileDiffBody .inlineNotice {
+  margin-bottom: 10px;
+}
+
+.fileDiffBody .previousDetail {
+  margin: -2px 0 10px;
+}
+
+@container (max-width: 560px) {
+  .commitBrowser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fileList {
+    max-height: 200px;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  }
+
+  .fileDiffPane {
+    max-height: 52vh;
+  }
 }
 
 .diagnostic {

@@ -1,6 +1,6 @@
 /** Current-Workspace Git history, working changes, diffs, and explicit operations. */
 
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import clsx from 'clsx'
 import {
@@ -14,10 +14,13 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { GitChange, GitChangeKind, GitCommitSummary } from '@deepseek-ai/dsh-workspace-git/types'
+import type {
+  GitChange, GitChangeKind, GitCommitFile, GitCommitFileDiff, GitCommitSummary,
+} from '@deepseek-ai/dsh-workspace-git/types'
 import type {
   GitActions, GitDetailState, GitFailure, GitView, GitViewSource,
 } from './controller.ts'
+import { buildHistoryGraph, type GitGraphRow } from './graph.ts'
 import type { GitLocaleKey } from './locales.ts'
 import { currentRowSessionId } from './workspace.ts'
 import css from './GitPage.module.css'
@@ -85,6 +88,66 @@ function kindTone(kind: GitChangeKind): 'neutral' | 'success' | 'danger' | 'warn
   if (kind === 'added' || kind === 'untracked') return 'success'
   if (kind === 'renamed' || kind === 'copied') return 'warning'
   return 'neutral'
+}
+
+const GRAPH_ROW_HEIGHT = 56
+const GRAPH_NODE_Y = 18
+const GRAPH_LANE_CLASSES: readonly (string | undefined)[] = [css.lane0, css.lane1, css.lane2, css.lane3, css.lane4]
+const EMPTY_GRAPH_ROW: GitGraphRow = { lane: 0, incoming: [], outgoing: [], passThrough: [] }
+
+function laneClass(lane: number): string | undefined {
+  return GRAPH_LANE_CLASSES[lane % GRAPH_LANE_CLASSES.length]
+}
+
+function graphGeometry(laneCount: number): { readonly width: number; readonly x: (lane: number) => number } {
+  const step = laneCount <= 1 ? 0 : Math.min(12, 108 / (laneCount - 1))
+  return { width: Math.max(28, 20 + (laneCount - 1) * step), x: lane => 10 + lane * step }
+}
+
+function CommitGraph({ row, laneCount }: {
+  readonly row: GitGraphRow
+  readonly laneCount: number
+}): ReactNode {
+  const { width, x } = graphGeometry(laneCount)
+  const nodeX = x(row.lane)
+  const nodeY = GRAPH_NODE_Y
+  return (
+    <svg
+      className={css.graph}
+      width={width}
+      height={GRAPH_ROW_HEIGHT}
+      viewBox={`0 0 ${width} ${GRAPH_ROW_HEIGHT}`}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {row.passThrough.map(lane => (
+        <path
+          key={`pass-${lane}`}
+          className={clsx(css.graphPath, laneClass(lane))}
+          d={`M ${x(lane)} 0 L ${x(lane)} ${GRAPH_ROW_HEIGHT}`}
+        />
+      ))}
+      {row.incoming.map(lane => (
+        <path
+          key={`in-${lane}`}
+          className={clsx(css.graphPath, laneClass(lane))}
+          d={lane === row.lane
+            ? `M ${nodeX} 0 L ${nodeX} ${nodeY}`
+            : `M ${x(lane)} 0 L ${x(lane)} ${nodeY - 12} C ${x(lane)} ${nodeY - 6} ${nodeX} ${nodeY - 6} ${nodeX} ${nodeY}`}
+        />
+      ))}
+      {row.outgoing.map((lane, index) => (
+        <path
+          key={`out-${index}-${lane}`}
+          className={clsx(css.graphPath, laneClass(lane))}
+          d={lane === row.lane
+            ? `M ${nodeX} ${nodeY} L ${nodeX} ${GRAPH_ROW_HEIGHT}`
+            : `M ${nodeX} ${nodeY} C ${nodeX} ${nodeY + 6} ${x(lane)} ${nodeY + 6} ${x(lane)} ${nodeY + 12} L ${x(lane)} ${GRAPH_ROW_HEIGHT}`}
+        />
+      ))}
+      <circle className={clsx(css.graphNode, laneClass(row.lane))} cx={nodeX} cy={nodeY} r={3.5} />
+    </svg>
+  )
 }
 
 function Spinner(): ReactNode {
@@ -175,8 +238,10 @@ function ChangeRow({ change, selected, t, busy, canStage, canUnstage, onSelect, 
   )
 }
 
-function HistoryRow({ commit, selected, dateFormatter, onSelect }: {
+const HistoryRow = memo(function HistoryRow({ commit, graph, laneCount, selected, dateFormatter, onSelect }: {
   readonly commit: GitCommitSummary
+  readonly graph: GitGraphRow
+  readonly laneCount: number
   readonly selected: boolean
   readonly dateFormatter: Intl.DateTimeFormat
   readonly onSelect: (commit: GitCommitSummary) => void
@@ -189,18 +254,129 @@ function HistoryRow({ commit, selected, dateFormatter, onSelect }: {
         aria-current={selected ? 'true' : undefined}
         onClick={() => { onSelect(commit) }}
       >
-        <span className={css.commitSubject} title={commit.subject}>{commit.subject}</span>
-        <span className={css.commitMeta}>
-          <code className={css.commitHash}>{commit.shortHash}</code>
-          <span className={css.commitAuthor}>{commit.author}</span>
-          <time dateTime={commit.authoredAt}>{formatGitDate(commit.authoredAt, dateFormatter)}</time>
+        <CommitGraph row={graph} laneCount={laneCount} />
+        <span className={css.commitText}>
+          <span className={css.commitSubject} title={commit.subject}>{commit.subject}</span>
+          <span className={css.commitMeta}>
+            <code className={css.commitHash}>{commit.shortHash}</code>
+            <span className={css.commitAuthor}>{commit.author}</span>
+            <time dateTime={commit.authoredAt}>{formatGitDate(commit.authoredAt, dateFormatter)}</time>
+          </span>
         </span>
       </button>
     </li>
   )
+})
+
+function CommitFiles({ files, selectedFile, fileDiff, fileLoading, fileError, t, copyLabel, copiedLabel, onSelectFile, onRetry }: {
+  readonly files: readonly GitCommitFile[]
+  readonly selectedFile: GitCommitFile | undefined
+  readonly fileDiff: GitCommitFileDiff | undefined
+  readonly fileLoading: boolean | undefined
+  readonly fileError: GitFailure | undefined
+  readonly t: GitTranslate
+  readonly copyLabel: string
+  readonly copiedLabel: string
+  readonly onSelectFile: (file: GitCommitFile) => void
+  readonly onRetry: () => void
+}): ReactNode {
+  return (
+    <section className={css.commitFiles} aria-label={t('commit.filesLabel')}>
+      <h3 className={css.filesHeading}>{t('commit.filesHeading', { count: files.length })}</h3>
+      {files.length === 0
+        ? <p className={css.detailMessage}>{t('commit.noFiles')}</p>
+        : (
+          <div className={css.commitBrowser}>
+            <ul className={css.fileList}>
+              {files.map((file) => {
+                const selected = selectedFile?.path === file.path
+                return (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      className={clsx(css.fileRow, selected && css.selectedRow)}
+                      aria-current={selected ? 'true' : undefined}
+                      title={file.path}
+                      onClick={() => { onSelectFile(file) }}
+                    >
+                      <span className={css.commitFilePath}>{file.path}</span>
+                      <Tag tone={kindTone(file.kind)}>{t(KIND_KEYS[file.kind])}</Tag>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className={css.fileDiffPane}>
+              {selectedFile === undefined
+                ? (
+                  <div className={css.fileDiffPlaceholder}>
+                    <IconFilesDiffOutlineRegular size={22} aria-hidden="true" />
+                    <p>{t('commit.selectFile')}</p>
+                  </div>
+                )
+                : fileLoading === true
+                  ? (
+                    <div className={css.fileDiffState} role="status">
+                      <Spinner />
+                      <span>{t('detail.loading')}</span>
+                    </div>
+                  )
+                  : fileError !== undefined
+                    ? (
+                      <FailureNotice
+                        message={failureMessage(t, fileError)}
+                        retryLabel={t('retry')}
+                        onRetry={onRetry}
+                      >
+                        {failureDiagnostic(fileError)}
+                      </FailureNotice>
+                    )
+                    : fileDiff !== undefined
+                      ? (
+                        <div className={css.fileDiffBody}>
+                          <div className={css.fileDiffHeader}>
+                            <code className={css.fileDiffPath}>{fileDiff.path}</code>
+                            <Tag tone={kindTone(selectedFile.kind)}>{t(KIND_KEYS[selectedFile.kind])}</Tag>
+                          </div>
+                          {selectedFile.previousPath !== undefined && (
+                            <div className={css.previousDetail}>
+                              {t('changes.previousPath', { path: selectedFile.previousPath })}
+                            </div>
+                          )}
+                          {fileDiff.patch.trim() === ''
+                            ? <p className={css.detailMessage}>{t('detail.noDiff')}</p>
+                            : <>
+                              {fileDiff.truncated && (
+                                <div className={css.inlineNotice} role="status">
+                                  <IconInfoOutlineRegular size={14} aria-hidden="true" />
+                                  <span>{t('detail.truncated')}</span>
+                                </div>
+                              )}
+                              <CodeBlock
+                                code={fileDiff.patch}
+                                lang="diff"
+                                showHeader={false}
+                                copyLabel={copyLabel}
+                                copiedLabel={copiedLabel}
+                              />
+                            </>}
+                        </div>
+                      )
+                      : (
+                        <div className={css.fileDiffPlaceholder}>
+                          <p>{t('commit.selectFile')}</p>
+                        </div>
+                      )}
+            </div>
+          </div>
+        )}
+    </section>
+  )
 }
 
-function DetailPane({ detail, changes, t, dateFormatter, copyLabel, copiedLabel, onRetry }: {
+const DetailPane = memo(function DetailPane({
+  detail, changes, t, dateFormatter, copyLabel, copiedLabel, onRetry, onSelectFile,
+}: {
   readonly detail: GitDetailState | undefined
   readonly changes: readonly GitChange[]
   readonly t: GitTranslate
@@ -208,6 +384,7 @@ function DetailPane({ detail, changes, t, dateFormatter, copyLabel, copiedLabel,
   readonly copyLabel: string
   readonly copiedLabel: string
   readonly onRetry: () => void
+  readonly onSelectFile: (file: GitCommitFile) => void
 }): ReactNode {
   if (detail === undefined) {
     return (
@@ -253,23 +430,18 @@ function DetailPane({ detail, changes, t, dateFormatter, copyLabel, copiedLabel,
         </div>
         {detailValue.summary.refs !== '' && <div className={css.commitRefs}>{detailValue.summary.refs}</div>}
         {detailValue.body !== '' && <p className={css.commitBody}>{detailValue.body}</p>}
-        {detailValue.patch.trim() === ''
-          ? <p className={css.detailMessage}>{t('detail.noDiff')}</p>
-          : <>
-            {detailValue.truncated && (
-              <div className={css.inlineNotice} role="status">
-                <IconInfoOutlineRegular size={14} aria-hidden="true" />
-                <span>{t('detail.truncated')}</span>
-              </div>
-            )}
-            <CodeBlock
-              code={detailValue.patch}
-              lang="diff"
-              showHeader={false}
-              copyLabel={copyLabel}
-              copiedLabel={copiedLabel}
-            />
-          </>}
+        <CommitFiles
+          files={detailValue.files}
+          selectedFile={detail.selectedFile}
+          fileDiff={detail.fileDiff}
+          fileLoading={detail.fileLoading}
+          fileError={detail.fileError}
+          t={t}
+          copyLabel={copyLabel}
+          copiedLabel={copiedLabel}
+          onSelectFile={onSelectFile}
+          onRetry={onRetry}
+        />
       </article>
     )
   }
@@ -311,7 +483,7 @@ function DetailPane({ detail, changes, t, dateFormatter, copyLabel, copiedLabel,
     )
   }
   return null
-}
+})
 
 export function GitPage(props: GitPageProps): ReactNode {
   const currentSession = props.useSessions(currentRowSessionId)
@@ -352,16 +524,18 @@ function WorkspaceGitPage(props: GitPageProps & { readonly workspace: WorkspaceV
   const [branchMenuOpen, setBranchMenuOpen] = useState(false)
   const tabBase = useId()
   const messageId = `${tabBase}-commit-message`
+  const timeLocale = t('time.locale')
   const dateFormatter = useMemo(
-    () => new Intl.DateTimeFormat(t('time.locale'), { year: 'numeric', month: 'short', day: 'numeric' }),
-    [t],
+    () => new Intl.DateTimeFormat(timeLocale, { year: 'numeric', month: 'short', day: 'numeric' }),
+    [timeLocale],
   )
   const dateTimeFormatter = useMemo(
-    () => new Intl.DateTimeFormat(t('time.locale'), {
+    () => new Intl.DateTimeFormat(timeLocale, {
       year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
     }),
-    [t],
+    [timeLocale],
   )
+  const graph = useMemo(() => buildHistoryGraph(view.history?.commits ?? []), [view.history])
   const active = view.workspaceId === workspaceId
   const status = active ? view.status : undefined
   const repository = status?.repository ?? null
@@ -411,6 +585,9 @@ function WorkspaceGitPage(props: GitPageProps & { readonly workspace: WorkspaceV
   const selectHistory = useCallback((commit: GitCommitSummary): void => {
     props.selectCommit(commit.hash)
   }, [props.selectCommit])
+  const selectCommitFile = useCallback((file: GitCommitFile): void => {
+    props.selectCommitFile(file)
+  }, [props.selectCommitFile])
   const selectChange = useCallback((change: GitChange): void => {
     props.selectChange(change)
   }, [props.selectChange])
@@ -614,10 +791,12 @@ function WorkspaceGitPage(props: GitPageProps & { readonly workspace: WorkspaceV
                               aria-labelledby={`${tabBase}-history-tab`}
                             >
                               <ul className={css.historyList}>
-                                {view.history.commits.map(commit => (
+                                {view.history.commits.map((commit, index) => (
                                   <HistoryRow
                                     key={commit.hash}
                                     commit={commit}
+                                    graph={graph.rows[index] ?? EMPTY_GRAPH_ROW}
+                                    laneCount={graph.laneCount}
                                     selected={view.detail?.selection.kind === 'commit'
                                       && view.detail.selection.hash === commit.hash}
                                     dateFormatter={dateFormatter}
@@ -753,6 +932,7 @@ function WorkspaceGitPage(props: GitPageProps & { readonly workspace: WorkspaceV
                         copyLabel={t('copy')}
                         copiedLabel={t('copied')}
                         onRetry={props.retryDetail}
+                        onSelectFile={selectCommitFile}
                       />
                     </div>
                   </div>

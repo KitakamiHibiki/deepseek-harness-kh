@@ -319,9 +319,9 @@ interface SessionActivity {
 <a id="workspace-git"></a>
 ## 工作区 Git
 
-可选的 [Workspace Git 包](../../packages/workspace/git/README.zh.md)提供 `ctx.workspaceGit` 与 `workspaceGit` Remote，以工作区默认环境的主目录为入口。它在 Host 上定位包住该目录的仓库，读取有上限的状态、分支、历史与差异数据，并接受仓库初始化、获取、仅快进的拉取、推送、切换本地分支、暂存、取消暂存及提交已暂存索引等明确操作。每次调用都指明工作区资源；文件路径须为经过校验的仓库相对路径，分支名须与 Host 的本地分支列表一致。Git 执行时不经过 shell 解释，不启用仓库钩子、外部 diff 驱动或 textconv，也不进行交互式凭据提示；每个工作区的写操作同一时间只运行一个。操作集合与失败词汇由该包的[约定与命令限制](../../packages/workspace/git/README.zh.md)负责。
+可选的 [Workspace Git 包](../../packages/workspace/git/README.zh.md)提供 `ctx.workspaceGit` 与 `workspaceGit` Remote，以工作区默认环境的主目录为入口。它在 Host 上定位包住该目录的仓库，读取有上限的状态、分支、拓扑排序的历史、文件列表与差异数据，并接受仓库初始化、获取、仅快进的拉取、推送、切换本地分支、暂存、取消暂存及提交已暂存索引等明确操作。提交详情相对第一父提交列出文件，所选文件的差异单独加载。每次调用都指明工作区资源；文件路径须为经过校验的仓库相对路径，分支名须与 Host 的本地分支列表一致。Git 执行时不经过 shell 解释，不启用仓库钩子、外部 diff 驱动或 textconv，也不进行交互式凭据提示；每个工作区的写操作同一时间只运行一个。操作集合与失败词汇由该包的[约定与命令限制](../../packages/workspace/git/README.zh.md)负责。
 
-Web 客户端的 [Git 页面](../../packages/client/ui-git/README.zh.md)在此服务之上注册侧栏入口（位于“插件”之后），并展示当前工作区的历史、更改和差异。
+Web 客户端的 [Git 页面](../../packages/client/ui-git/README.zh.md)在此服务之上注册侧栏入口（位于“插件”之后），并展示当前工作区的分支图、更改和逐文件差异。
 
 ## 消费方
 
@@ -807,8 +807,8 @@ Host owner of the `workspaceGit` Remote. Each call names a Workspace and is chec
 @Remote({ resources: { workspace: request => request.workspaceId } }) async status(request: GitStatusRequest, signal: AbortSignal): Promise<GitStatus>
 
 /**
- * Read one page of commit history, newest first.
- * @param request - Workspace and number of newest commits to skip.
+ * Read one page of commit history in topological order, with children before parents.
+ * @param request - Workspace and number of leading commits to skip.
  * @param signal - caller cancellation.
  * @returns the page and whether an older commit remains.
  */
@@ -823,12 +823,20 @@ Host owner of the `workspaceGit` Remote. Each call names a Workspace and is chec
 @Remote({ resources: { workspace: request => request.workspaceId } }) async branches(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitBranches>
 
 /**
- * Read one commit's metadata, message, and bounded patch.
+ * Read one commit's metadata, message, and changed files.
  * @param request - Workspace and full commit object id.
  * @param signal - caller cancellation.
- * @returns the commit detail with a shortened flag when its patch exceeded the cap.
+ * @returns the commit detail with paths relative to the first parent, or all root paths.
  */
 @Remote({ resources: { workspace: request => request.workspaceId } }) async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail>
+
+/**
+ * Read one changed file's unified diff within a commit, relative to its first parent.
+ * @param request - Workspace, full commit id, and the path and optional original path from the commit's file list.
+ * @param signal - caller cancellation.
+ * @returns the bounded single-file patch.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async commitFileDiff(request: GitCommitFileDiffRequest, signal: AbortSignal): Promise<GitCommitFileDiff>
 
 /**
  * Read the unified diff for one staged or unstaged working change.

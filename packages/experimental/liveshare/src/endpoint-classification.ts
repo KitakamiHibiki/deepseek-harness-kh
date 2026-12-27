@@ -159,6 +159,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'workspaceGit/checkout': 'owner-only', // owner switches the Workspace Git branch
   'workspaceGit/commit': 'owner-only', // owner commits the Workspace Git index
   'workspaceGit/commitDetail': 'owner-only', // owner Workspace Git access
+  'workspaceGit/commitFileDiff': 'owner-only', // owner Workspace Git access
   'workspaceGit/diff': 'owner-only', // owner Workspace Git access
   'workspaceGit/fetch': 'owner-only', // owner fetches Workspace Git remotes
   'workspaceGit/history': 'owner-only', // owner Workspace Git access

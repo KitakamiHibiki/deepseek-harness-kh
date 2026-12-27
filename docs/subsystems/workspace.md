@@ -319,9 +319,9 @@ Listener failures in step 2 are logged and do not fail the deletion; a holder th
 <a id="workspace-git"></a>
 ## Workspace Git
 
-The optional [Workspace Git package](../../packages/workspace/git/README.md) exposes `ctx.workspaceGit` and the `workspaceGit` Remote over the main directory of a Workspace's default environment. It resolves the enclosing repository on the Host, reads bounded status, branch, history, and diff data, and accepts explicit operations for repository initialization, fetch, fast-forward pull, push, local branch switching, staging, unstaging, and committing the staged index. Every call names a Workspace resource; file paths are validated repository-relative paths and branch names must match the Host's local branch list. Git executes without shell interpretation, repository hooks, external diff drivers, textconv, or interactive credential prompts, and every mutation runs one at a time per Workspace. The package's [contract and command limits](../../packages/workspace/git/README.md) own the operation set and failure vocabulary.
+The optional [Workspace Git package](../../packages/workspace/git/README.md) exposes `ctx.workspaceGit` and the `workspaceGit` Remote over the main directory of a Workspace's default environment. It resolves the enclosing repository on the Host, reads bounded status, branch, topologically ordered history, changed-file, and diff data, and accepts explicit operations for repository initialization, fetch, fast-forward pull, push, local branch switching, staging, unstaging, and committing the staged index. Commit details list files relative to the first parent, and a selected file's diff loads separately. Every call names a Workspace resource; file paths are validated repository-relative paths and branch names must match the Host's local branch list. Git executes without shell interpretation, repository hooks, external diff drivers, textconv, or interactive credential prompts, and every mutation runs one at a time per Workspace. The package's [contract and command limits](../../packages/workspace/git/README.md) own the operation set and failure vocabulary.
 
-The Web client's [Git page](../../packages/client/ui-git/README.md) registers the sidebar entry below Plugins and renders the current Workspace's history, changes, and diffs through this service.
+The Web client's [Git page](../../packages/client/ui-git/README.md) registers the sidebar entry below Plugins and renders the current Workspace's branch graph, changes, and per-file diffs through this service.
 
 ## Consumers
 
@@ -807,8 +807,8 @@ Host owner of the `workspaceGit` Remote. Each call names a Workspace and is chec
 @Remote({ resources: { workspace: request => request.workspaceId } }) async status(request: GitStatusRequest, signal: AbortSignal): Promise<GitStatus>
 
 /**
- * Read one page of commit history, newest first.
- * @param request - Workspace and number of newest commits to skip.
+ * Read one page of commit history in topological order, with children before parents.
+ * @param request - Workspace and number of leading commits to skip.
  * @param signal - caller cancellation.
  * @returns the page and whether an older commit remains.
  */
@@ -823,12 +823,20 @@ Host owner of the `workspaceGit` Remote. Each call names a Workspace and is chec
 @Remote({ resources: { workspace: request => request.workspaceId } }) async branches(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitBranches>
 
 /**
- * Read one commit's metadata, message, and bounded patch.
+ * Read one commit's metadata, message, and changed files.
  * @param request - Workspace and full commit object id.
  * @param signal - caller cancellation.
- * @returns the commit detail with a shortened flag when its patch exceeded the cap.
+ * @returns the commit detail with paths relative to the first parent, or all root paths.
  */
 @Remote({ resources: { workspace: request => request.workspaceId } }) async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail>
+
+/**
+ * Read one changed file's unified diff within a commit, relative to its first parent.
+ * @param request - Workspace, full commit id, and the path and optional original path from the commit's file list.
+ * @param signal - caller cancellation.
+ * @returns the bounded single-file patch.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async commitFileDiff(request: GitCommitFileDiffRequest, signal: AbortSignal): Promise<GitCommitFileDiff>
 
 /**
  * Read the unified diff for one staged or unstaged working change.

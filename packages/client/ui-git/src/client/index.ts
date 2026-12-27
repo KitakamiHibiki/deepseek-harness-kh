@@ -54,6 +54,7 @@ export function apply(ctx: ClientContext): void {
     refresh: () => { controller.refresh() },
     setView: (view) => { controller.setView(view) },
     selectCommit: (hash) => { controller.selectCommit(hash) },
+    selectCommitFile: (file) => { controller.selectCommitFile(file) },
     selectChange: (change) => { controller.selectChange(change) },
     retryDetail: () => { controller.retryDetail() },
     loadMoreHistory: () => { controller.loadMoreHistory() },

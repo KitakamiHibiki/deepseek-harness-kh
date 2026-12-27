@@ -15,6 +15,7 @@ export type GitOperation =
   | 'history'
   | 'branches'
   | 'commit-detail'
+  | 'commit-file-diff'
   | 'diff'
   | 'init'
   | 'fetch'
@@ -98,9 +99,9 @@ export interface GitWorkspaceRequest {
 /** Request for the current repository status. */
 export type GitStatusRequest = GitWorkspaceRequest
 
-/** Request for one page of first-parent history. */
+/** Request for one page of topologically ordered history. */
 export interface GitHistoryRequest extends GitWorkspaceRequest {
-  /** Number of newest commits to skip before this page; defaults to zero. */
+  /** Number of leading commits to skip before this page; defaults to zero. */
   readonly skip?: number
 }
 
@@ -110,6 +111,8 @@ export interface GitCommitSummary {
   readonly hash: string
   /** Abbreviated commit id chosen by Git. */
   readonly shortHash: string
+  /** Full parent commit ids in Git's order; empty for a root commit. */
+  readonly parents: readonly string[]
   /** Author name reported by Git. */
   readonly author: string
   /** Author timestamp in ISO-8601 form. */
@@ -120,7 +123,7 @@ export interface GitCommitSummary {
   readonly subject: string
 }
 
-/** One page of history, newest first. */
+/** One page of history in Git's topological order, with children before their parents. */
 export interface GitHistory {
   readonly commits: readonly GitCommitSummary[]
   /** True when at least one older commit remains after this page. */
@@ -141,18 +144,44 @@ export interface GitBranches {
   readonly branches: readonly GitBranchSummary[]
 }
 
-/** Request for one commit's metadata, message, and patch. */
+/** Request for one commit's metadata, message, and changed files. */
 export interface GitCommitDetailRequest extends GitWorkspaceRequest {
   /** Full commit id returned by {@link GitHistory}. */
   readonly commit: string
 }
 
-/** One commit with its complete message and bounded patch. */
+/** Classification of one path changed by a commit. */
+export interface GitCommitFile {
+  /** Path relative to the repository root, using Git's slash-separated spelling. */
+  readonly path: string
+  /** Original path when the commit renamed or copied this path. */
+  readonly previousPath?: string
+  /** Kind of change the commit made to this path. */
+  readonly kind: GitChangeKind
+}
+
+/** One commit with its complete message and changed-file list. */
 export interface GitCommitDetail {
   readonly summary: GitCommitSummary
   /** Commit message after its subject, trimmed of trailing blank lines. */
   readonly body: string
-  /** Unified patch for this commit. */
+  /** Files changed relative to the first parent, or all files for a root commit. */
+  readonly files: readonly GitCommitFile[]
+}
+
+/** Request for one changed file's unified diff within a commit. */
+export interface GitCommitFileDiffRequest extends GitWorkspaceRequest {
+  /** Full commit id returned by {@link GitHistory}. */
+  readonly commit: string
+  /** New-side path returned by {@link GitCommitFile.path}. */
+  readonly path: string
+  /** Original path returned by {@link GitCommitFile.previousPath} for a rename or copy. */
+  readonly previousPath?: string
+}
+
+/** One commit file's bounded unified diff. */
+export interface GitCommitFileDiff {
+  readonly path: string
   readonly patch: string
   /** True when the patch exceeded the configured diff cap and was shortened. */
   readonly truncated: boolean

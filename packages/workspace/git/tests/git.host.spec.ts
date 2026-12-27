@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import WorkspaceGitController from '../src/index.ts'
+import WorkspaceGitController, { type Config } from '../src/index.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 const signal = new AbortController().signal
@@ -41,7 +41,7 @@ async function initializeRepository(root: string): Promise<void> {
   git(root, 'commit', '-q', '-m', 'Add second file')
 }
 
-async function service(root: string) {
+async function service(root: string, overrides: Config = {}) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(LocalSubprocessRuntime)
@@ -61,6 +61,7 @@ async function service(root: string) {
   const controller = new WorkspaceGitController(ctx, {
     gitCommand: 'git', queryTimeoutMs: 10_000, operationTimeoutMs: 20_000,
     historyPageSize: 2, maxDiffBytes: 64 * 1024, maxStatusBytes: 256 * 1024,
+    ...overrides,
   })
   return { controller, workspaceId, missingId }
 }
@@ -93,14 +94,15 @@ describe('WorkspaceGitController reads', () => {
     const history = await controller.history({ workspaceId }, signal)
     expect(history.commits.map(commit => commit.subject)).toEqual(['Add second file', 'Initial commit'])
     expect(history.hasMore).toBe(false)
+    expect(history.commits[0]?.parents).toEqual([history.commits[1]?.hash])
+    expect(history.commits[1]?.parents).toEqual([])
     const initial = history.commits[1]
     expect(initial).toBeDefined()
     const detail = await controller.commitDetail({ workspaceId, commit: initial!.hash }, signal)
     expect(detail.summary.subject).toBe('Initial commit')
     expect(detail.body).toBe('Longer description')
-    expect(detail.patch).toContain('readme.md')
-    expect(detail.patch).toContain('+first')
-    expect(detail.truncated).toBe(false)
+    expect(detail.files).toEqual([{ path: 'readme.md', kind: 'added' }])
+    expect('patch' in detail).toBe(false)
 
     const working = await controller.diff({ workspaceId, path: 'readme.md', staged: false }, signal)
     expect(working.patch).toContain('-first')
@@ -111,7 +113,7 @@ describe('WorkspaceGitController reads', () => {
     expect(untracked.patch).toBe('')
     await expect(controller.diff({ workspaceId, path: '../outside', staged: false }, signal))
       .rejects.toMatchObject({ code: 'workspace-git/bad-path' })
-  })
+  }, 20_000)
 
   it('paginates history and reports a missing repository as a null status', async () => {
     const root = await directory('dsh-workspace-git-page-')
@@ -135,7 +137,111 @@ describe('WorkspaceGitController reads', () => {
       .rejects.toMatchObject({ code: 'workspace-git/not-a-repository' })
     await expect(plainService.controller.status({ workspaceId: plainService.missingId }, signal))
       .rejects.toMatchObject({ code: 'workspace-git/workspace-not-found' })
-  })
+  }, 20_000)
+
+  it('lists merge and rename files relative to the first parent and loads one file diff at a time', async () => {
+    const root = await directory('dsh-workspace-git-files-')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.name', 'Git Test')
+    git(root, 'config', 'user.email', 'git-test@example.com')
+    await writeFile(join(root, 'base.txt'), 'base\n')
+    await writeFile(join(root, 'keep.txt'), 'keep\n')
+    git(root, 'add', 'base.txt', 'keep.txt')
+    git(root, 'commit', '-q', '-m', 'Root commit')
+    const rootHash = git(root, 'rev-parse', 'HEAD')
+    git(root, 'branch', 'feature')
+    await writeFile(join(root, 'base.txt'), 'base\nmain\n')
+    await writeFile(join(root, 'main.txt'), 'main\n')
+    git(root, 'add', 'base.txt', 'main.txt')
+    git(root, 'commit', '-q', '-m', 'Main changes')
+    const mainHash = git(root, 'rev-parse', 'HEAD')
+    git(root, 'switch', '-q', 'feature')
+    await writeFile(join(root, 'keep.txt'), 'keep\nfeature\n')
+    await writeFile(join(root, 'feature.txt'), 'feature\n')
+    git(root, 'add', 'keep.txt', 'feature.txt')
+    git(root, 'commit', '-q', '-m', 'Feature changes')
+    git(root, 'mv', 'feature.txt', 'renamed.txt')
+    git(root, 'commit', '-q', '-m', 'Rename feature')
+    const featureHash = git(root, 'rev-parse', 'HEAD')
+    git(root, 'switch', '-q', 'main')
+    git(root, 'merge', '--no-ff', '-q', 'feature', '-m', 'Merge feature')
+    const mergeHash = git(root, 'rev-parse', 'HEAD')
+    const { controller, workspaceId } = await service(root, { historyPageSize: 10 })
+    const request = { workspaceId }
+
+    const history = await controller.history(request, signal)
+    const positions = new Map(history.commits.map((commit, index) => [commit.hash, index]))
+    const merge = history.commits.find(commit => commit.hash === mergeHash)
+    expect(merge?.parents).toEqual([mainHash, featureHash])
+    expect(history.commits.find(commit => commit.hash === rootHash)?.parents).toEqual([])
+    for (const commit of history.commits) {
+      for (const parent of commit.parents) {
+        const childIndex = positions.get(commit.hash)
+        const parentIndex = positions.get(parent)
+        if (childIndex === undefined || parentIndex === undefined) continue
+        expect(parentIndex, `${commit.subject} precedes its parent`).toBeGreaterThan(childIndex)
+      }
+    }
+
+    const rootDetail = await controller.commitDetail({ workspaceId, commit: rootHash }, signal)
+    expect(rootDetail.files).toHaveLength(2)
+    expect(rootDetail.files).toEqual(expect.arrayContaining([
+      { path: 'base.txt', kind: 'added' },
+      { path: 'keep.txt', kind: 'added' },
+    ]))
+    expect('patch' in rootDetail).toBe(false)
+    const mainDetail = await controller.commitDetail({ workspaceId, commit: mainHash }, signal)
+    expect(mainDetail.files).toEqual(expect.arrayContaining([
+      { path: 'base.txt', kind: 'modified' },
+      { path: 'main.txt', kind: 'added' },
+    ]))
+    expect(mainDetail.files).toHaveLength(2)
+    const mergeDetail = await controller.commitDetail({ workspaceId, commit: mergeHash }, signal)
+    expect(mergeDetail.files).toEqual(expect.arrayContaining([
+      { path: 'keep.txt', kind: 'modified' },
+      { path: 'renamed.txt', kind: 'added' },
+    ]))
+    expect(mergeDetail.files.some(file => file.path === 'feature.txt')).toBe(false)
+    const renameDetail = await controller.commitDetail({ workspaceId, commit: featureHash }, signal)
+    expect(renameDetail.files).toEqual([
+      { path: 'renamed.txt', previousPath: 'feature.txt', kind: 'renamed' },
+    ])
+
+    const rootFile = await controller.commitFileDiff({ workspaceId, commit: rootHash, path: 'base.txt' }, signal)
+    expect(rootFile.patch).toContain('+base')
+    expect(rootFile.path).toBe('base.txt')
+    expect(rootFile.truncated).toBe(false)
+    const renameFile = await controller.commitFileDiff({
+      workspaceId, commit: featureHash, path: 'renamed.txt', previousPath: 'feature.txt',
+    }, signal)
+    expect(renameFile.patch).toContain('rename from feature.txt')
+    expect(renameFile.patch).toContain('rename to renamed.txt')
+    const mergeFile = await controller.commitFileDiff({
+      workspaceId, commit: mergeHash, path: 'renamed.txt',
+    }, signal)
+    expect(mergeFile.patch).toContain('+feature')
+    await expect(controller.commitFileDiff({ workspaceId, commit: mergeHash, path: '../outside' }, signal))
+      .rejects.toMatchObject({ code: 'workspace-git/bad-path' })
+    await expect(controller.commitFileDiff({ workspaceId, commit: mergeHash, path: 'renamed.txt', previousPath: '../outside' }, signal))
+      .rejects.toMatchObject({ code: 'workspace-git/bad-path' })
+    await expect(controller.commitFileDiff({ workspaceId, commit: '0'.repeat(40), path: 'base.txt' }, signal))
+      .rejects.toMatchObject({ code: 'workspace-git/bad-commit' })
+  }, 20_000)
+
+  it('truncates one commit file diff at the configured byte cap', async () => {
+    const root = await directory('dsh-workspace-git-bigdiff-')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.name', 'Git Test')
+    git(root, 'config', 'user.email', 'git-test@example.com')
+    await writeFile(join(root, 'big.txt'), `${'x'.repeat(5_000)}\n`)
+    git(root, 'add', 'big.txt')
+    git(root, 'commit', '-q', '-m', 'Big file')
+    const commit = git(root, 'rev-parse', 'HEAD')
+    const { controller, workspaceId } = await service(root, { maxDiffBytes: 1_024 })
+    const diff = await controller.commitFileDiff({ workspaceId, commit, path: 'big.txt' }, signal)
+    expect(diff.truncated).toBe(true)
+    expect(Buffer.byteLength(diff.patch, 'utf8')).toBeLessThanOrEqual(1_024)
+  }, 20_000)
 })
 
 describe('WorkspaceGitController mutations', () => {
@@ -174,7 +280,7 @@ describe('WorkspaceGitController mutations', () => {
     ]))
     await expect(controller.commit({ ...request, message: 'Nothing here' }, signal))
       .rejects.toMatchObject({ code: 'workspace-git/nothing-to-commit' })
-  })
+  }, 20_000)
 
   it('creates a repository, switches local branches, and rejects unknown branch and commit ids', async () => {
     const root = await directory('dsh-workspace-git-branch-')
@@ -204,7 +310,7 @@ describe('WorkspaceGitController mutations', () => {
       .rejects.toMatchObject({ code: 'workspace-git/bad-commit' })
     await expect(controller.commitDetail({ ...request, commit: '0'.repeat(40) }, signal))
       .rejects.toMatchObject({ code: 'workspace-git/bad-commit' })
-  })
+  }, 20_000)
 
   it('fetches, fast-forward pulls, and pushes against a local bare remote', async () => {
     const parent = await directory('dsh-workspace-git-remote-')
@@ -248,5 +354,5 @@ describe('WorkspaceGitController mutations', () => {
     await controller.push(request, signal)
     expect((await controller.status(request, signal)).branch.ahead).toBe(0)
     expect(git(remote, 'log', '-1', '--format=%s')).toBe('Local change')
-  })
+  }, 20_000)
 })

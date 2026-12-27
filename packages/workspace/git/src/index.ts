@@ -13,14 +13,16 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { emptyBranchState, parseBranches, parseCommitRecord, parseHistory, parseStatus } from './parse.ts'
+import {
+  emptyBranchState, parseBranches, parseCommitRecord, parseHistory, parseNameStatus, parseStatus,
+} from './parse.ts'
 import {
   gitCommandFailed, GitCommandRunner, requireGitSuccess, type GitRunOptions,
 } from './runner.ts'
 import type {
-  GitBranches, GitBranchRequest, GitCommitDetail, GitCommitDetailRequest, GitCommitRequest, GitDiff, GitDiffRequest,
-  GitHistory, GitHistoryRequest, GitOperation, GitOperationValue, GitPathRequest, GitStatus, GitStatusRequest,
-  GitWorkspaceRequest, WorkspaceId,
+  GitBranches, GitBranchRequest, GitCommitDetail, GitCommitDetailRequest, GitCommitFileDiff, GitCommitFileDiffRequest,
+  GitCommitRequest, GitDiff, GitDiffRequest, GitHistory, GitHistoryRequest, GitOperation, GitOperationValue,
+  GitPathRequest, GitStatus, GitStatusRequest, GitWorkspaceRequest, WorkspaceId,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -134,8 +136,8 @@ export default class WorkspaceGitController extends TypertRemoteService {
   }
 
   /**
-   * Read one page of commit history, newest first.
-   * @param request - Workspace and number of newest commits to skip.
+   * Read one page of commit history in topological order, with children before parents.
+   * @param request - Workspace and number of leading commits to skip.
    * @param signal - caller cancellation.
    * @returns the page and whether an older commit remains.
    */
@@ -154,7 +156,7 @@ export default class WorkspaceGitController extends TypertRemoteService {
     }
     const limit = this.config.historyPageSize
     const result = await this.git.run([
-      'log', '-z', '--no-color', '--format=%H%n%h%n%an%n%aI%n%D%n%s',
+      'log', '--topo-order', '-z', '--no-color', '--format=%H%n%h%n%P%n%an%n%aI%n%D%n%s',
       '-n', String(limit + 1), `--skip=${String(skip)}`, 'HEAD',
     ], options)
     requireGitSuccess('history', result)
@@ -189,10 +191,10 @@ export default class WorkspaceGitController extends TypertRemoteService {
   }
 
   /**
-   * Read one commit's metadata, message, and bounded patch.
+   * Read one commit's metadata, message, and changed files.
    * @param request - Workspace and full commit object id.
    * @param signal - caller cancellation.
-   * @returns the commit detail with a shortened flag when its patch exceeded the cap.
+   * @returns the commit detail with paths relative to the first parent, or all root paths.
    */
   @Remote({ resources: { workspace: request => request.workspaceId } })
   async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail> {
@@ -204,7 +206,7 @@ export default class WorkspaceGitController extends TypertRemoteService {
       throw new RemoteError('workspace-git/bad-commit', `unknown commit ${commit}`, { commit })
     }
     const metadata = await this.git.run([
-      'show', '-s', '--no-color', '--format=%H%n%h%n%an%n%aI%n%D%n%s%n%b', commit,
+      'show', '-s', '--no-color', '--format=%H%n%h%n%P%n%an%n%aI%n%D%n%s%n%b', commit,
     ], options)
     requireGitSuccess('commit-detail', metadata)
     const parsed = parseCommitRecord(metadata.stdout)
@@ -213,11 +215,63 @@ export default class WorkspaceGitController extends TypertRemoteService {
         operation: 'commit-detail', exitCode: 0, diagnostic: '',
       })
     }
-    const patch = await this.git.run([
-      'show', '--no-color', '--format=', '--patch', '--no-ext-diff', '--no-textconv', '--no-notes', '--unified=3', commit,
-    ], this.commandOptions(root, 'commit-detail', signal, this.config.queryTimeoutMs, this.config.maxDiffBytes))
-    requireGitSuccess('commit-detail', patch)
-    return { summary: parsed.summary, body: parsed.body, patch: patch.stdout, truncated: patch.stdoutTruncated }
+    const firstParent = parsed.summary.parents[0]
+    const files = firstParent === undefined
+      ? await this.git.run([
+        'show', '--format=', '--name-status', '-z', '--find-renames', '--no-ext-diff', '--no-textconv', commit,
+      ], options)
+      : await this.git.run([
+        'diff', '--name-status', '-z', '--find-renames', '--no-color', '--no-ext-diff', '--no-textconv',
+        firstParent, commit,
+      ], options)
+    requireGitSuccess('commit-detail', files)
+    if (files.stdoutTruncated) {
+      throw new RemoteError('workspace-git/output-too-large', 'commit file list exceeded its configured cap', {
+        operation: 'commit-detail', limit: this.config.maxStatusBytes,
+      })
+    }
+    return { summary: parsed.summary, body: parsed.body, files: parseNameStatus(files.stdout) }
+  }
+
+  /**
+   * Read one changed file's unified diff within a commit, relative to its first parent.
+   * @param request - Workspace, full commit id, and the path and optional original path from the commit's file list.
+   * @param signal - caller cancellation.
+   * @returns the bounded single-file patch.
+   */
+  @Remote({ resources: { workspace: request => request.workspaceId } })
+  async commitFileDiff(request: GitCommitFileDiffRequest, signal: AbortSignal): Promise<GitCommitFileDiff> {
+    const commit = this.commitHash(request.commit)
+    const path = this.relativePath(request.path)
+    const previousPath = request.previousPath === undefined ? undefined : this.relativePath(request.previousPath)
+    const paths = previousPath === undefined || previousPath === path ? [path] : [previousPath, path]
+    const root = await this.repositoryRoot(request.workspaceId, 'commit-file-diff', signal)
+    const exists = await this.git.run(['cat-file', '-e', `${commit}^{commit}`], this.commandOptions(
+      root, 'commit-file-diff', signal, this.config.queryTimeoutMs, this.config.maxStatusBytes,
+    ))
+    if (exists.exitCode !== 0) {
+      throw new RemoteError('workspace-git/bad-commit', `unknown commit ${commit}`, { commit })
+    }
+    const parents = await this.git.run(['rev-list', '-n', '1', '--parents', commit], this.commandOptions(
+      root, 'commit-file-diff', signal, this.config.queryTimeoutMs, this.config.maxStatusBytes,
+    ))
+    requireGitSuccess('commit-file-diff', parents)
+    const firstParent = parents.stdout.trim().split(/\s+/)[1]
+    const options = this.commandOptions(
+      root, 'commit-file-diff', signal, this.config.queryTimeoutMs, this.config.maxDiffBytes,
+      { GIT_LITERAL_PATHSPECS: '1' },
+    )
+    const result = firstParent === undefined
+      ? await this.git.run([
+        'show', '--no-color', '--format=', '--patch', '--no-ext-diff', '--no-textconv', '--no-notes',
+        '--find-renames', '--unified=3', commit, '--', ...paths,
+      ], options)
+      : await this.git.run([
+        'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--unified=3',
+        firstParent, commit, '--', ...paths,
+      ], options)
+    requireGitSuccess('commit-file-diff', result)
+    return { path, patch: result.stdout, truncated: result.stdoutTruncated }
   }
 
   /**

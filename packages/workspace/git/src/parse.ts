@@ -1,7 +1,7 @@
 /** Deterministic parsers for the NUL-delimited Git output this package requests. */
 
 import type {
-  GitBranchState, GitBranchSummary, GitChange, GitChangeKind, GitCommitSummary,
+  GitBranchState, GitBranchSummary, GitChange, GitChangeKind, GitCommitFile, GitCommitSummary,
 } from './types.ts'
 
 const INACTIVE_BRANCH: GitBranchState = {
@@ -181,18 +181,22 @@ export function parseBranches(output: string): GitBranchSummary[] {
 }
 
 /**
- * Parse one formatted commit record: six header lines and an optional message body.
+ * Parse one formatted commit record: seven header lines and an optional message body.
  * @param record - one commit record without its NUL terminator.
  * @returns the summary and trimmed body, or undefined when a required field is absent.
  */
 export function parseCommitRecord(record: string): { summary: GitCommitSummary; body: string } | undefined {
   const lines = record.split('\n')
-  const [hash, shortHash, author, authoredAt, refs, subject] = lines
-  if (hash === undefined || shortHash === undefined || author === undefined
+  const [hash, shortHash, parents, author, authoredAt, refs, subject] = lines
+  if (hash === undefined || shortHash === undefined || parents === undefined || author === undefined
     || authoredAt === undefined || refs === undefined || subject === undefined) return undefined
   return {
-    summary: { hash, shortHash, author, authoredAt, refs, subject },
-    body: lines.slice(6).join('\n').trim(),
+    summary: {
+      hash, shortHash,
+      parents: parents.split(' ').filter(parent => parent !== ''),
+      author, authoredAt, refs, subject,
+    },
+    body: lines.slice(7).join('\n').trim(),
   }
 }
 
@@ -208,4 +212,31 @@ export function parseHistory(output: string): GitCommitSummary[] {
     if (parsed !== undefined) commits.push(parsed.summary)
   }
   return commits
+}
+
+/**
+ * Parse `git diff --name-status -z` into commit file entries. Rename and copy
+ * records carry their original path before the new path; incomplete records are omitted.
+ * @param output - NUL-delimited status and path fields.
+ * @returns the changed files in Git's output order.
+ */
+export function parseNameStatus(output: string): GitCommitFile[] {
+  const files: GitCommitFile[] = []
+  const fields = output.split('\0')
+  for (let index = 0; index < fields.length; index++) {
+    const code = fields[index]
+    if (code === undefined || code === '') continue
+    const kind = kindFor(code[0] ?? '')
+    const paired = kind === 'renamed' || kind === 'copied'
+    const first = fields[index + 1]
+    index += paired ? 2 : 1
+    const second = paired ? fields[index] : first
+    if (kind === undefined || first === undefined || second === undefined) continue
+    files.push({
+      path: second,
+      kind,
+      ...(paired ? { previousPath: first } : {}),
+    })
+  }
+  return files
 }

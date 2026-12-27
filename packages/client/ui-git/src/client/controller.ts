@@ -3,9 +3,9 @@
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
-  GitBranches, GitBranchRequest, GitCommitDetail, GitCommitDetailRequest, GitCommitRequest, GitDiff, GitDiffRequest,
-  GitHistory, GitHistoryRequest, GitOperation, GitOperationValue, GitPathRequest, GitStatus, GitStatusRequest,
-  GitWorkspaceRequest, WorkspaceId,
+  GitBranches, GitBranchRequest, GitCommitDetail, GitCommitDetailRequest, GitCommitFile, GitCommitFileDiff,
+  GitCommitFileDiffRequest, GitCommitRequest, GitDiff, GitDiffRequest, GitHistory, GitHistoryRequest, GitOperation,
+  GitOperationValue, GitPathRequest, GitStatus, GitStatusRequest, GitWorkspaceRequest, WorkspaceId,
 } from '@deepseek-ai/dsh-workspace-git/types'
 
 /** Operations that acknowledge success and can report an app-wide toast. */
@@ -36,6 +36,11 @@ export interface GitDetailState {
   readonly commit?: GitCommitDetail | undefined
   readonly diff?: GitDiff | undefined
   readonly error?: GitFailure | undefined
+  /** File selected from the commit's changed-file list. */
+  readonly selectedFile?: GitCommitFile | undefined
+  readonly fileDiff?: GitCommitFileDiff | undefined
+  readonly fileLoading?: boolean | undefined
+  readonly fileError?: GitFailure | undefined
 }
 
 /** Observable Git panel state shared by the page and its app-wide toast registration. */
@@ -59,6 +64,7 @@ export interface GitRemote {
   readonly history: (request: GitHistoryRequest, signal?: AbortSignal) => Promise<RemoteResult<GitHistory>>
   readonly branches: (request: GitWorkspaceRequest, signal?: AbortSignal) => Promise<RemoteResult<GitBranches>>
   readonly commitDetail: (request: GitCommitDetailRequest, signal?: AbortSignal) => Promise<RemoteResult<GitCommitDetail>>
+  readonly commitFileDiff: (request: GitCommitFileDiffRequest, signal?: AbortSignal) => Promise<RemoteResult<GitCommitFileDiff>>
   readonly diff: (request: GitDiffRequest, signal?: AbortSignal) => Promise<RemoteResult<GitDiff>>
   readonly init: (request: GitWorkspaceRequest, signal?: AbortSignal) => Promise<RemoteResult<GitOperationValue>>
   readonly fetch: (request: GitWorkspaceRequest, signal?: AbortSignal) => Promise<RemoteResult<GitOperationValue>>
@@ -80,8 +86,10 @@ export interface GitActions {
   refresh(): void
   /** Change the left list; changes and commits have separate detail selections. */
   setView(view: GitView): void
-  /** Load and show one commit's detail. */
+  /** Load and show one commit's metadata and changed-file list. */
   selectCommit(hash: string): void
+  /** Load and show one commit file's diff. */
+  selectCommitFile(file: GitCommitFile): void
   /** Load and show one working change's diff. */
   selectChange(change: { readonly id: string; readonly path: string; readonly staged: boolean }): void
   /** Retry the detail currently displayed or waiting for its failure notice. */
@@ -132,6 +140,11 @@ function initialState(workspaceId: WorkspaceId): GitPanelState {
 
 const TRANSPORT_FAILURE: GitFailure = { code: 'transport', message: '' }
 
+/** Mutations that leave the commit history and local branch list unchanged. */
+const STATUS_ONLY_OPERATIONS: ReadonlySet<GitMutationOperation> = new Set([
+  'stage', 'unstage', 'stage-all', 'unstage-all', 'fetch', 'push',
+])
+
 function failureOf(error: RemoteFailure): GitFailure {
   const reason = error.code === 'workspace-git/bad-message' ? error.details.reason : undefined
   return { code: error.code, message: error.message, ...(reason === undefined ? {} : { reason }) }
@@ -156,6 +169,8 @@ export class GitPanelController implements GitActions {
   private queryAbort: AbortController | undefined
   private detailId = 0
   private detailAbort: AbortController | undefined
+  private fileId = 0
+  private fileAbort: AbortController | undefined
   private dataRevision = 0
 
   /**
@@ -174,6 +189,7 @@ export class GitPanelController implements GitActions {
     this.lifetime.abort()
     this.queryAbort?.abort()
     this.detailAbort?.abort()
+    this.fileAbort?.abort()
   }
 
   syncWorkspace(workspaceId: WorkspaceId): void {
@@ -188,6 +204,7 @@ export class GitPanelController implements GitActions {
     this.queryAbort?.abort()
     this.detailId += 1
     this.detailAbort?.abort()
+    this.abortFileRequest()
     this.snapshot.set(initialState(workspaceId))
     void this.loadInitial(workspaceId)
   }
@@ -203,7 +220,7 @@ export class GitPanelController implements GitActions {
       loadError: undefined,
       actionError: undefined,
     })
-    void this.loadAfterAction(current.workspaceId, 'status')
+    void this.loadAfterAction(current.workspaceId, 'status', 'full')
   }
 
   setView(view: GitView): void {
@@ -218,13 +235,22 @@ export class GitPanelController implements GitActions {
     this.startDetail({ kind: 'commit', hash })
   }
 
+  selectCommitFile(file: GitCommitFile): void {
+    this.startFileDiff(file)
+  }
+
   selectChange(change: { readonly id: string; readonly path: string; readonly staged: boolean }): void {
     this.startDetail({ kind: 'change', id: change.id, path: change.path, staged: change.staged })
   }
 
   retryDetail(): void {
     const detail = this.snapshot.getSnapshot().detail
-    if (detail !== undefined) this.startDetail(detail.selection)
+    if (detail === undefined) return
+    if (detail.selectedFile !== undefined && detail.fileError !== undefined) {
+      this.startFileDiff(detail.selectedFile)
+      return
+    }
+    this.startDetail(detail.selection)
   }
 
   loadMoreHistory(): void {
@@ -232,7 +258,8 @@ export class GitPanelController implements GitActions {
     const current = this.snapshot.getSnapshot()
     const workspaceId = current.workspaceId
     const history = current.history
-    if (workspaceId === undefined || history === undefined || !history.hasMore || current.historyMore === true) return
+    if (workspaceId === undefined || current.pending !== undefined || history === undefined
+      || !history.hasMore || current.historyMore === true) return
     const epoch = this.epoch
     const revision = this.dataRevision
     this.snapshot.set({ ...current, historyMore: true })
@@ -296,7 +323,7 @@ export class GitPanelController implements GitActions {
     const controller = new AbortController()
     this.queryAbort = controller
     const signal = AbortSignal.any([this.lifetime.signal, controller.signal])
-    const outcome = await this.fetchWorkspace(workspaceId, signal)
+    const outcome = await this.fetchWorkspace(workspaceId, signal, 'full')
     if (this.disposed || epoch !== this.epoch || query !== this.queryId) return
     if (!outcome.ok) {
       this.snapshot.set({ ...initialState(workspaceId), phase: 'error', loadError: outcome.failure })
@@ -311,14 +338,18 @@ export class GitPanelController implements GitActions {
     this.selectLatestCommitIfEmpty()
   }
 
-  private async loadAfterAction(workspaceId: WorkspaceId, pending: GitOperation): Promise<void> {
+  private async loadAfterAction(
+    workspaceId: WorkspaceId,
+    pending: GitOperation,
+    scope: 'status' | 'full',
+  ): Promise<void> {
     const epoch = this.epoch
     const query = ++this.queryId
     this.queryAbort?.abort()
     const controller = new AbortController()
     this.queryAbort = controller
     const signal = AbortSignal.any([this.lifetime.signal, controller.signal])
-    const outcome = await this.fetchWorkspace(workspaceId, signal)
+    const outcome = await this.fetchWorkspace(workspaceId, signal, scope)
     if (this.disposed || epoch !== this.epoch || query !== this.queryId) return
     const current = this.snapshot.getSnapshot()
     const clears = current.pending === pending
@@ -331,17 +362,16 @@ export class GitPanelController implements GitActions {
       })
       return
     }
-    this.dataRevision += 1
+    if (scope === 'full') this.dataRevision += 1
     this.snapshot.set({
       ...current,
       phase: 'ready',
       status: outcome.status,
-      history: outcome.history,
-      branches: outcome.branches,
+      ...(scope === 'full' ? { history: outcome.history, branches: outcome.branches } : {}),
       loadError: undefined,
       ...(clears ? { pending: undefined } : {}),
     })
-    this.selectLatestCommitIfEmpty()
+    if (scope === 'full') this.selectLatestCommitIfEmpty()
   }
 
   private async perform(
@@ -379,7 +409,7 @@ export class GitPanelController implements GitActions {
       actionError: undefined,
       ...(operation === 'commit' ? { view: 'history' as const } : {}),
     })
-    await this.loadAfterAction(workspaceId, operation)
+    await this.loadAfterAction(workspaceId, operation, STATUS_ONLY_OPERATIONS.has(operation) ? 'status' : 'full')
     return true
   }
 
@@ -391,6 +421,7 @@ export class GitPanelController implements GitActions {
     const epoch = this.epoch
     const request = ++this.detailId
     this.detailAbort?.abort()
+    this.abortFileRequest()
     const controller = new AbortController()
     this.detailAbort = controller
     const signal = AbortSignal.any([this.lifetime.signal, controller.signal])
@@ -444,11 +475,71 @@ export class GitPanelController implements GitActions {
     })()
   }
 
+  private startFileDiff(file: GitCommitFile): void {
+    if (this.disposed) return
+    const current = this.snapshot.getSnapshot()
+    const workspaceId = current.workspaceId
+    const detail = current.detail
+    if (workspaceId === undefined || detail === undefined || detail.selection.kind !== 'commit') return
+    const selection = detail.selection
+    if (detail.commit === undefined || detail.commit.summary.hash !== selection.hash) return
+    const epoch = this.epoch
+    const request = ++this.fileId
+    this.fileAbort?.abort()
+    const controller = new AbortController()
+    this.fileAbort = controller
+    const signal = AbortSignal.any([this.lifetime.signal, controller.signal])
+    this.snapshot.set({
+      ...current,
+      detail: {
+        ...detail,
+        selectedFile: file,
+        fileLoading: true,
+        fileDiff: undefined,
+        fileError: undefined,
+      },
+    })
+    void (async () => {
+      const result = await this.call(() => this.remote.commitFileDiff({
+        workspaceId,
+        commit: selection.hash,
+        path: file.path,
+        ...(file.previousPath === undefined ? {} : { previousPath: file.previousPath }),
+      }, signal))
+      if (this.disposed || epoch !== this.epoch || request !== this.fileId) return
+      const latest = this.snapshot.getSnapshot()
+      const latestDetail = latest.detail
+      if (latestDetail === undefined || !sameSelection(latestDetail.selection, selection)
+        || latestDetail.selectedFile?.path !== file.path) return
+      if (result === undefined || !result.ok) {
+        this.snapshot.set({
+          ...latest,
+          detail: {
+            ...latestDetail,
+            fileLoading: false,
+            fileError: result === undefined ? TRANSPORT_FAILURE : failureOf(result.error),
+          },
+        })
+        return
+      }
+      this.snapshot.set({
+        ...latest,
+        detail: { ...latestDetail, fileLoading: false, fileDiff: result.value, fileError: undefined },
+      })
+    })()
+  }
+
   private clearDetail(): void {
     this.detailId += 1
     this.detailAbort?.abort()
+    this.abortFileRequest()
     const current = this.snapshot.getSnapshot()
     if (current.detail !== undefined) this.snapshot.set({ ...current, detail: undefined })
+  }
+
+  private abortFileRequest(): void {
+    this.fileId += 1
+    this.fileAbort?.abort()
   }
 
   /** Show the newest commit when History has rows and the detail pane is empty. */
@@ -459,12 +550,16 @@ export class GitPanelController implements GitActions {
     if (first !== undefined) this.startDetail({ kind: 'commit', hash: first.hash })
   }
 
-  private async fetchWorkspace(workspaceId: WorkspaceId, signal: AbortSignal): Promise<FetchOutcome | FailureOutcome> {
+  private async fetchWorkspace(
+    workspaceId: WorkspaceId,
+    signal: AbortSignal,
+    scope: 'status' | 'full',
+  ): Promise<FetchOutcome | FailureOutcome> {
     const status = await this.call(() => this.remote.status({ workspaceId }, signal))
     if (status === undefined || !status.ok) {
       return { ok: false, failure: status === undefined ? TRANSPORT_FAILURE : failureOf(status.error) }
     }
-    if (status.value.repository === null) {
+    if (status.value.repository === null || scope === 'status') {
       return { ok: true, status: status.value }
     }
     const [history, branches] = await Promise.all([

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional Host package exposes `ctx.workspaceGit` and the `workspaceGit` Remote. A call names a Workspace id; the package resolves that Workspace's main directory, finds the Git repository enclosing it, and reads bounded branch, status, commit-history, and diff data or performs an explicit repository, index, branch, or network operation. It never accepts a filesystem root, a shell command string, or arbitrary Git arguments from the caller, and it adds no model tool, prompt section, or Session event.
+This optional Host package exposes `ctx.workspaceGit` and the `workspaceGit` Remote. A call names a Workspace id; the package resolves that Workspace's main directory, finds the Git repository enclosing it, and reads bounded branch, status, topologically ordered commit-history, changed-file, and diff data or performs an explicit repository, index, branch, or network operation. It never accepts a filesystem root, a shell command string, or arbitrary Git arguments from the caller, and it adds no model tool, prompt section, or Session event.
 
 ## Table of Contents
 
@@ -37,19 +37,20 @@ Every endpoint names one Workspace resource. The Gateway checks that resource ag
 | `queryTimeoutMs` | `15000` | Deadline for status, history, branch, commit-detail, and diff reads. |
 | `operationTimeoutMs` | `120000` | Deadline for fetch, pull, push, checkout, index operations, commit, and init. |
 | `historyPageSize` | `50` | Commits returned per history page, with one look-ahead row used to compute `hasMore`. |
-| `maxDiffBytes` | `262144` | Maximum patch bytes returned by one commit or working-tree diff. |
-| `maxStatusBytes` | `1048576` | Maximum stdout bytes collected for status, branch, and history queries. |
+| `maxDiffBytes` | `262144` | Maximum patch bytes returned by one commit-file or working-tree diff. |
+| `maxStatusBytes` | `1048576` | Maximum stdout bytes collected for status, branch, history, and commit file-list queries. |
 
-The output caps truncate a diff and set its `truncated` flag; a status response sets `changesTruncated` when its file list is incomplete. History and branch results that exceed their configured cap fail with `workspace-git/output-too-large` instead of returning an incomplete page.
+The output caps truncate a diff and set its `truncated` flag; a status response sets `changesTruncated` when its file list is incomplete. History, branch, and commit file-list results that exceed their configured cap fail with `workspace-git/output-too-large` instead of returning an incomplete result.
 
 ### Operations
 
 | Endpoint | Effect |
 |---|---|
 | `status` | Returns the enclosing repository, current branch, upstream divergence, configured remotes, and each staged or unstaged working entry. A directory outside a Git working tree returns a null repository without an error. |
-| `history` | Returns one page of commit summaries, newest first. `skip` selects a later offset and `hasMore` reports an older page. |
+| `history` | Returns one page of commit summaries in topological order, children before parents, with each summary's parent ids. `skip` selects a later offset and `hasMore` reports an older page. |
 | `branches` | Lists local branches and marks the current branch and each upstream. An unborn repository has no listed local branches. |
-| `commitDetail` | Returns one full commit id's summary, message body, unified patch, and truncation flag. |
+| `commitDetail` | Returns one full commit id's summary, message body, and changed-file list relative to the first parent, or every file for a root commit. Renamed and copied entries carry their original path. |
+| `commitFileDiff` | Returns one changed file's bounded unified diff relative to the first parent. `path` comes from the commit's file list; `previousPath` pairs a rename or copy so both sides are diffed. |
 | `diff` | Returns one working entry's unified diff for either the staged index or the working tree. An untracked file has an empty working diff until staged. |
 | `init` | Runs Git initialization in the Workspace's main directory when no repository encloses it; an enclosing repository makes this a no-op. The user's Git configuration chooses the initial branch. |
 | `fetch` | Fetches every configured remote and prunes deleted remote-tracking refs. |
@@ -64,7 +65,7 @@ The package limits each message and path at the Host: paths must be relative to 
 
 ### Command safety and failures
 
-Git runs through `ctx.subprocess.spawn` with an argv array, never a shell. The package runs Git with `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `GIT_TERMINAL_PROMPT=0`, and `LC_ALL=C`; working-tree diffs and commit patches disable external diff drivers and textconv. It records timeouts, cancellation, missing executables, nonzero exits, and output overflow as the Remote failures declared in `src/types.ts`: `workspace-git/workspace-not-found`, `workspace-git/workspace-unavailable`, `workspace-git/not-a-repository`, `workspace-git/command-failed`, `workspace-git/timeout`, `workspace-git/cancelled`, `workspace-git/git-unavailable`, `workspace-git/busy`, `workspace-git/no-upstream`, `workspace-git/nothing-to-commit`, `workspace-git/bad-path`, `workspace-git/bad-branch`, `workspace-git/bad-commit`, `workspace-git/bad-message`, and `workspace-git/output-too-large`.
+Git runs through `ctx.subprocess.spawn` with an argv array, never a shell. The package runs Git with `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `GIT_TERMINAL_PROMPT=0`, and `LC_ALL=C`; working-tree and commit-file diffs disable external diff drivers and textconv. It records timeouts, cancellation, missing executables, nonzero exits, and output overflow as the Remote failures declared in `src/types.ts`: `workspace-git/workspace-not-found`, `workspace-git/workspace-unavailable`, `workspace-git/not-a-repository`, `workspace-git/command-failed`, `workspace-git/timeout`, `workspace-git/cancelled`, `workspace-git/git-unavailable`, `workspace-git/busy`, `workspace-git/no-upstream`, `workspace-git/nothing-to-commit`, `workspace-git/bad-path`, `workspace-git/bad-branch`, `workspace-git/bad-commit`, `workspace-git/bad-message`, and `workspace-git/output-too-large`.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -72,7 +73,7 @@ Git runs through `ctx.subprocess.spawn` with an argv array, never a shell. The p
 <details>
 <summary>Implementation details — click to expand</summary>
 
-`src/runner.ts` owns the subprocess lifecycle: it resolves `gitCommand` once, bounds stdout and stderr, kills a timed-out or cancelled child, and converts a nonzero exit into the structured failure. `src/parse.ts` parses only the package's own NUL-delimited formats: porcelain v2 status, formatted log records, formatted branch rows, and commit metadata. `src/index.ts` resolves Workspace directories, enforces the per-Workspace mutation guard, chooses fixed subcommand arguments, and applies the query and operation caps. No module writes Session data or registers a model-facing surface.
+`src/runner.ts` owns the subprocess lifecycle: it resolves `gitCommand` once, bounds stdout and stderr, kills a timed-out or cancelled child, and converts a nonzero exit into the structured failure. `src/parse.ts` parses only the package's own NUL-delimited formats: porcelain v2 status, formatted log records, formatted branch rows, commit metadata, and name-status file lists. `src/index.ts` resolves Workspace directories, enforces the per-Workspace mutation guard, chooses fixed subcommand arguments, and applies the query and operation caps. `commitDetail` returns metadata and files without a patch; `commitFileDiff` reads one file's bounded diff on demand. No module writes Session data or registers a model-facing surface.
 
 </details>
 
@@ -98,7 +99,7 @@ No direct effect. Git data does not enter model requests.
 - The operation set is intentionally local and explicit: there is no branch creation/deletion, remote management, rebase, reset, stash, cherry-pick, amend, tag management, submodule recursion, or LFS-specific handling.
 - Pull is fast-forward only and push always targets the current branch's configured upstream. Diverged histories, missing upstreams, and authentication failures are reported as errors rather than being resolved automatically.
 - Repository hooks, external diff drivers, and textconv filters are disabled for every command, so a commit made here does not run the repository's hooks.
-- History is commit summaries with a separately loaded patch; conflict resolution, hunk-level staging, and history search are not implemented. Untracked files have no working-tree diff until they are staged.
+- History is topologically ordered commit summaries; commit details list changed files and load one selected file's diff at a time. Conflict resolution, hunk-level staging, and history search are not implemented. Untracked files have no working-tree diff until they are staged.
 - Branch and history queries are not live: the browser refreshes them explicitly or after a mutation, and another process's changes appear only after a refresh.
 
 <a id="dev-note"></a>

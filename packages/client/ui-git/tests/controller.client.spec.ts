@@ -5,7 +5,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
-  GitBranches, GitCommitDetail, GitCommitDetailRequest, GitCommitSummary, GitDiff, GitHistory, GitStatus, WorkspaceId,
+  GitBranches, GitCommitDetail, GitCommitDetailRequest, GitCommitFileDiff, GitCommitSummary, GitDiff, GitHistory,
+  GitStatus, WorkspaceId,
 } from '@deepseek-ai/dsh-workspace-git/types'
 import { GitPanelController, type GitMutationOperation, type GitRemote } from '../src/client/controller.ts'
 
@@ -13,6 +14,7 @@ const workspaceId = brandString<WorkspaceId>('workspace')
 const firstCommit: GitCommitSummary = {
   hash: 'a'.repeat(40),
   shortHash: 'aaaaaaa',
+  parents: ['b'.repeat(40)],
   author: 'Git Test',
   authoredAt: '2026-01-02T03:04:05.000Z',
   refs: 'HEAD -> main',
@@ -22,6 +24,7 @@ const secondCommit: GitCommitSummary = {
   ...firstCommit,
   hash: 'b'.repeat(40),
   shortHash: 'bbbbbbb',
+  parents: [],
   subject: 'Initial commit',
   refs: '',
 }
@@ -63,7 +66,15 @@ function branches(): GitBranches {
 }
 
 function detail(commit: GitCommitSummary = firstCommit): GitCommitDetail {
-  return { summary: commit, body: 'Body text', patch: 'diff --git a/file b/file\n+content\n', truncated: false }
+  return {
+    summary: commit,
+    body: 'Body text',
+    files: [{ path: 'src/file.ts', kind: 'modified' }],
+  }
+}
+
+function fileDiff(path = 'src/file.ts'): GitCommitFileDiff {
+  return { path, patch: 'diff --git a/src/file.ts b/src/file.ts\n-old\n+new\n', truncated: false }
 }
 
 function diff(): GitDiff {
@@ -76,6 +87,7 @@ function remote(): GitRemote {
     history: vi.fn(async () => ok(history())),
     branches: vi.fn(async () => ok(branches())),
     commitDetail: vi.fn(async (_request: GitCommitDetailRequest) => ok(detail())),
+    commitFileDiff: vi.fn(async () => ok(fileDiff())),
     diff: vi.fn(async () => ok(diff())),
     init: vi.fn(async () => ok({ operation: 'init' as const })),
     fetch: vi.fn(async () => ok({ operation: 'fetch' as const })),
@@ -256,5 +268,119 @@ describe('GitPanelController', () => {
       phase: 'ready', status: status(), pending: undefined,
       actionError: { operation: 'fetch', failure: { code: 'transport' } },
     })
+  })
+
+  it('loads one commit file diff on demand, passes rename paths, and ignores superseded file responses', async () => {
+    const client = remote()
+    const controller = await ready(client)
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail?.commit).toEqual(detail())
+    })
+    expect(client.commitFileDiff).not.toHaveBeenCalled()
+    expect(controller.snapshot.getSnapshot().detail?.selectedFile).toBeUndefined()
+    expect(controller.snapshot.getSnapshot().detail?.fileDiff).toBeUndefined()
+
+    const file = { path: 'src/file.ts', kind: 'modified' as const }
+    controller.selectCommitFile(file)
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+        selectedFile: file, fileLoading: false, fileDiff: fileDiff(),
+      })
+    })
+    expect(vi.mocked(client.commitFileDiff)).toHaveBeenCalledWith(
+      { workspaceId, commit: firstCommit.hash, path: 'src/file.ts' }, expect.any(AbortSignal),
+    )
+
+    const renamed = { path: 'src/new.ts', previousPath: 'src/old.ts', kind: 'renamed' as const }
+    vi.mocked(client.commitFileDiff).mockResolvedValueOnce(ok(fileDiff('src/new.ts')))
+    controller.selectCommitFile(renamed)
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+        selectedFile: renamed, fileDiff: { path: 'src/new.ts' },
+      })
+    })
+    expect(vi.mocked(client.commitFileDiff)).toHaveBeenLastCalledWith(
+      { workspaceId, commit: firstCommit.hash, path: 'src/new.ts', previousPath: 'src/old.ts' },
+      expect.any(AbortSignal),
+    )
+
+    const slow = Promise.withResolvers<RemoteResult<GitCommitFileDiff>>()
+    const fast = Promise.withResolvers<RemoteResult<GitCommitFileDiff>>()
+    vi.mocked(client.commitFileDiff).mockImplementation(request => request.path === 'slow.ts'
+      ? slow.promise
+      : fast.promise)
+    controller.selectCommitFile({ path: 'slow.ts', kind: 'modified' })
+    controller.selectCommitFile({ path: 'fast.ts', kind: 'modified' })
+    fast.resolve(ok(fileDiff('fast.ts')))
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+        selectedFile: { path: 'fast.ts' }, fileLoading: false, fileDiff: { path: 'fast.ts' },
+      })
+    })
+    slow.resolve(ok(fileDiff('slow.ts')))
+    await Promise.resolve()
+    expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+      selectedFile: { path: 'fast.ts' }, fileLoading: false, fileDiff: { path: 'fast.ts' },
+    })
+  })
+
+  it('retries only the selected file diff after a file failure', async () => {
+    const client = remote()
+    const controller = await ready(client)
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail?.loading).toBe(false)
+    })
+    const detailCalls = vi.mocked(client.commitDetail).mock.calls.length
+    vi.mocked(client.commitFileDiff).mockResolvedValueOnce(failed())
+    controller.selectCommitFile({ path: 'src/file.ts', kind: 'modified' })
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+        selectedFile: { path: 'src/file.ts' },
+        fileLoading: false,
+        fileError: { code: 'gateway/internal' },
+      })
+    })
+    controller.retryDetail()
+    await vi.waitFor(() => {
+      expect(controller.snapshot.getSnapshot().detail).toMatchObject({
+        selectedFile: { path: 'src/file.ts' }, fileLoading: false, fileDiff: fileDiff(),
+      })
+    })
+    expect(controller.snapshot.getSnapshot().detail?.fileError).toBeUndefined()
+    expect(vi.mocked(client.commitDetail)).toHaveBeenCalledTimes(detailCalls)
+    expect(vi.mocked(client.commitFileDiff)).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes only status after index and synchronization mutations and keeps the loaded lists', async () => {
+    const client = remote()
+    const controller = await ready(client)
+    const initial = controller.snapshot.getSnapshot()
+    expect(initial.history).toBeDefined()
+    expect(initial.branches).toBeDefined()
+
+    await controller.commit('not staged')
+    expect(vi.mocked(client.status)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(client.history)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(client.branches)).toHaveBeenCalledTimes(2)
+
+    const beforeIndex = controller.snapshot.getSnapshot()
+    controller.stage('src/file.ts')
+    await vi.waitFor(() => { expect(controller.snapshot.getSnapshot().pending).toBeUndefined() })
+    const afterStage = controller.snapshot.getSnapshot()
+    expect(vi.mocked(client.status)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(client.history)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(client.branches)).toHaveBeenCalledTimes(2)
+    expect(afterStage.history).toBe(beforeIndex.history)
+    expect(afterStage.branches).toBe(beforeIndex.branches)
+
+    controller.fetch()
+    await vi.waitFor(() => { expect(controller.snapshot.getSnapshot().pending).toBeUndefined() })
+    controller.push()
+    await vi.waitFor(() => { expect(controller.snapshot.getSnapshot().pending).toBeUndefined() })
+    expect(vi.mocked(client.status)).toHaveBeenCalledTimes(5)
+    expect(vi.mocked(client.history)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(client.branches)).toHaveBeenCalledTimes(2)
+    expect(controller.snapshot.getSnapshot().history).toBe(beforeIndex.history)
+    expect(controller.snapshot.getSnapshot().branches).toBe(beforeIndex.branches)
   })
 })

@@ -6651,8 +6651,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async history(request: GitHistoryRequest, signal: AbortSignal): Promise<GitHistory>',
-        description: 'Read one page of commit history, newest first.',
-        parameters: [{ name: 'request', description: 'Workspace and number of newest commits to skip.' }, { name: 'signal', description: 'caller cancellation.' }],
+        description: 'Read one page of commit history in topological order, with children before parents.',
+        parameters: [{ name: 'request', description: 'Workspace and number of leading commits to skip.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the page and whether an older commit remains.',
       },
       {
@@ -6663,9 +6663,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail>',
-        description: 'Read one commit\'s metadata, message, and bounded patch.',
+        description: 'Read one commit\'s metadata, message, and changed files.',
         parameters: [{ name: 'request', description: 'Workspace and full commit object id.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'the commit detail with a shortened flag when its patch exceeded the cap.',
+        returns: 'the commit detail with paths relative to the first parent, or all root paths.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async commitFileDiff(request: GitCommitFileDiffRequest, signal: AbortSignal): Promise<GitCommitFileDiff>',
+        description: 'Read one changed file\'s unified diff within a commit, relative to its first parent.',
+        parameters: [{ name: 'request', description: 'Workspace, full commit id, and the path and optional original path from the commit\'s file list.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the bounded single-file patch.',
       },
       {
         signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async diff(request: GitDiffRequest, signal: AbortSignal): Promise<GitDiff>',
@@ -10198,11 +10204,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GitCommitDetail',
-    declaration: 'export interface GitCommitDetail {\n    readonly summary: GitCommitSummary;\n    readonly body: string;\n    readonly patch: string;\n    readonly truncated: boolean;\n}',
+    declaration: 'export interface GitCommitDetail {\n    readonly summary: GitCommitSummary;\n    readonly body: string;\n    readonly files: readonly GitCommitFile[];\n}',
   },
   {
     name: 'GitCommitDetailRequest',
     declaration: 'export interface GitCommitDetailRequest extends GitWorkspaceRequest {\n    readonly commit: string;\n}',
+  },
+  {
+    name: 'GitCommitFile',
+    declaration: 'export interface GitCommitFile {\n    readonly path: string;\n    readonly previousPath?: string;\n    readonly kind: GitChangeKind;\n}',
+  },
+  {
+    name: 'GitCommitFileDiff',
+    declaration: 'export interface GitCommitFileDiff {\n    readonly path: string;\n    readonly patch: string;\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'GitCommitFileDiffRequest',
+    declaration: 'export interface GitCommitFileDiffRequest extends GitWorkspaceRequest {\n    readonly commit: string;\n    readonly path: string;\n    readonly previousPath?: string;\n}',
   },
   {
     name: 'GitCommitRequest',
@@ -10210,7 +10228,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GitCommitSummary',
-    declaration: 'export interface GitCommitSummary {\n    readonly hash: string;\n    readonly shortHash: string;\n    readonly author: string;\n    readonly authoredAt: string;\n    readonly refs: string;\n    readonly subject: string;\n}',
+    declaration: 'export interface GitCommitSummary {\n    readonly hash: string;\n    readonly shortHash: string;\n    readonly parents: readonly string[];\n    readonly author: string;\n    readonly authoredAt: string;\n    readonly refs: string;\n    readonly subject: string;\n}',
   },
   {
     name: 'GitDiff',
@@ -10230,7 +10248,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GitOperation',
-    declaration: 'export type GitOperation = \'status\' | \'history\' | \'branches\' | \'commit-detail\' | \'diff\' | \'init\' | \'fetch\' | \'pull\' | \'push\' | \'checkout\' | \'stage\' | \'unstage\' | \'stage-all\' | \'unstage-all\' | \'commit\';',
+    declaration: 'export type GitOperation = \'status\' | \'history\' | \'branches\' | \'commit-detail\' | \'commit-file-diff\' | \'diff\' | \'init\' | \'fetch\' | \'pull\' | \'push\' | \'checkout\' | \'stage\' | \'unstage\' | \'stage-all\' | \'unstage-all\' | \'commit\';',
   },
   {
     name: 'GitOperationValue',

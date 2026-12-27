@@ -1,5 +1,6 @@
-// Open the current Workspace's Git page, review history and working changes,
-// stage and commit through the page, and switch local branches. No model calls.
+// Open the current Workspace's Git page, review the merge graph and commit
+// files one at a time, stage and commit through the page, and switch branches.
+// No model calls.
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -28,12 +29,24 @@ describe('web e2e: the sidebar Git page works on the current Workspace', () => {
     git(repository, 'config', 'user.name', 'Git Test')
     git(repository, 'config', 'user.email', 'git-test@example.com')
     await writeFile(join(repository, 'notes.txt'), 'one\n')
-    git(repository, 'add', 'notes.txt')
+    await writeFile(join(repository, 'guide.txt'), 'guide\n')
+    git(repository, 'add', 'notes.txt', 'guide.txt')
     git(repository, 'commit', '-q', '-m', 'Initial notes')
     await writeFile(join(repository, 'notes.txt'), 'two\n')
-    git(repository, 'add', 'notes.txt')
+    await writeFile(join(repository, 'extra.txt'), 'extra\n')
+    git(repository, 'add', 'notes.txt', 'extra.txt')
     git(repository, 'commit', '-q', '-m', 'Update notes')
     git(repository, 'branch', 'feature')
+    git(repository, 'switch', '-q', 'feature')
+    await writeFile(join(repository, 'notes.txt'), 'feature notes\n')
+    await writeFile(join(repository, 'feature.txt'), 'feature\n')
+    git(repository, 'add', 'notes.txt', 'feature.txt')
+    git(repository, 'commit', '-q', '-m', 'Feature note')
+    git(repository, 'switch', '-q', 'main')
+    await writeFile(join(repository, 'main.txt'), 'main\n')
+    git(repository, 'add', 'main.txt')
+    git(repository, 'commit', '-q', '-m', 'Main change')
+    git(repository, 'merge', '--no-ff', '-q', 'feature', '-m', 'Merge feature')
     await writeFile(join(repository, 'notes.txt'), 'working change\n')
     await writeFile(join(repository, 'draft.txt'), 'draft\n')
 
@@ -54,7 +67,7 @@ describe('web e2e: the sidebar Git page works on the current Workspace', () => {
     await scaffold?.close()
   })
 
-  it('shows the current repository, commits staged changes, and switches branches', async () => {
+  it('shows merge lanes, loads commit files individually, commits staged changes, and switches branches', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-git-panel'))
     // The Git flow begins once the fixture workspace is connected; a startup
     // connection retry while the scaffold boots is not part of this scenario.
@@ -72,15 +85,42 @@ describe('web e2e: the sidebar Git page works on the current Workspace', () => {
     await navigation.getByRole('button', { name: 'Git', exact: true }).click()
     await page.getByRole('heading', { name: 'Git', exact: true }).waitFor()
     await page.getByRole('tab', { name: 'History', selected: true }).waitFor()
-    const update = page.getByRole('button', { name: /^Update notes/ })
-    await update.waitFor()
+    const mergeRow = page.getByRole('button', { name: /^Merge feature/ })
+    await mergeRow.waitFor()
     expect(await page.getByText('No upstream branch', { exact: true }).count()).toBeGreaterThan(0)
     expect(await page.getByRole('button', { name: 'Fetch', exact: true }).count()).toBe(0)
     expect(await page.getByRole('button', { name: 'Pull', exact: true }).count()).toBe(0)
     expect(await page.getByRole('button', { name: 'Push', exact: true }).count()).toBe(0)
 
-    await update.click()
+    // The merge row draws two outgoing paths from one node across two lanes.
+    const mergeGraph = mergeRow.locator('svg')
+    await mergeGraph.waitFor()
+    expect(await mergeGraph.getAttribute('aria-hidden')).toBe('true')
+    expect(await mergeGraph.locator('circle').count()).toBe(1)
+    const mergePaths = await mergeGraph.locator('path').evaluateAll(paths => paths
+      .map(path => path.getAttribute('d') ?? ''))
+    expect(mergePaths).toHaveLength(2)
+    expect(mergePaths.some(path => path.includes(' C '))).toBe(true)
+
+    // The newest commit opens as metadata and a file list, not a combined patch.
+    await page.getByRole('heading', { name: 'Merge feature', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Files (2)', exact: true }).waitFor()
+    await page.getByText('Select a file to view its diff.', { exact: true }).waitFor()
+    expect(await page.locator('pre').filter({ hasText: 'diff --git' }).count()).toBe(0)
+
+    await page.getByRole('button', { name: /^notes\.txt/ }).click()
     await page.locator('pre').filter({ hasText: 'diff --git a/notes.txt b/notes.txt' }).first().waitFor()
+    await page.locator('pre').filter({ hasText: '+feature notes' }).first().waitFor()
+    await page.getByRole('button', { name: /^feature\.txt/ }).click()
+    await page.locator('pre').filter({ hasText: 'diff --git a/feature.txt b/feature.txt' }).first().waitFor()
+    await expect.poll(() => page.locator('pre').filter({ hasText: 'diff --git a/notes.txt b/notes.txt' }).count()).toBe(0)
+
+    await page.getByRole('button', { name: /^Update notes/ }).click()
+    await page.getByRole('heading', { name: 'Update notes', exact: true }).waitFor()
+    await page.getByRole('button', { name: /^extra\.txt/ }).waitFor()
+    await page.getByText('Select a file to view its diff.', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /^extra\.txt/ }).click()
+    await page.locator('pre').filter({ hasText: 'diff --git a/extra.txt b/extra.txt' }).first().waitFor()
 
     await page.getByRole('tab', { name: /^Changes \(2\)$/ }).click()
     await page.getByText('notes.txt', { exact: true }).waitFor()
@@ -106,7 +146,7 @@ describe('web e2e: the sidebar Git page works on the current Workspace', () => {
     await page.getByRole('button', { name: 'main', exact: true }).click()
     await page.getByRole('menuitem', { name: 'feature', exact: true }).click()
     await page.getByRole('button', { name: 'feature', exact: true }).waitFor()
-    await page.getByRole('button', { name: /^Update notes/ }).waitFor()
+    await page.getByRole('button', { name: /^Feature note/ }).waitFor()
     await expect.poll(() => page.getByRole('button', { name: /^Working changes/ }).count()).toBe(0)
 
     await page.getByRole('button', { name: 'feature', exact: true }).click()
