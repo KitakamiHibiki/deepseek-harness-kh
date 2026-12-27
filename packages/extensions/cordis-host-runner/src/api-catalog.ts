@@ -6639,6 +6639,106 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'workspaceGit',
+    summary: 'Host owner of the `workspaceGit` Remote.',
+    description: 'Host owner of the `workspaceGit` Remote. Each call names a Workspace and is checked against that Workspace resource before invocation; this service never accepts a caller-supplied filesystem path or arbitrary Git arguments.',
+    methods: [
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async status(request: GitStatusRequest, signal: AbortSignal): Promise<GitStatus>',
+        description: 'Read the enclosing repository, branch, remotes, and working changes.',
+        parameters: [{ name: 'request', description: 'Workspace to inspect.' }, { name: 'signal', description: 'caller cancellation for both Git queries.' }],
+        returns: 'the repository summary; `repository` is null outside a Git working tree.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async history(request: GitHistoryRequest, signal: AbortSignal): Promise<GitHistory>',
+        description: 'Read one page of commit history, newest first.',
+        parameters: [{ name: 'request', description: 'Workspace and number of newest commits to skip.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the page and whether an older commit remains.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async branches(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitBranches>',
+        description: 'List local branches for the branch selector.',
+        parameters: [{ name: 'request', description: 'Workspace to inspect.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'local branches with their current and upstream markers.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail>',
+        description: 'Read one commit\'s metadata, message, and bounded patch.',
+        parameters: [{ name: 'request', description: 'Workspace and full commit object id.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the commit detail with a shortened flag when its patch exceeded the cap.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) async diff(request: GitDiffRequest, signal: AbortSignal): Promise<GitDiff>',
+        description: 'Read the unified diff for one staged or unstaged working change.',
+        parameters: [{ name: 'request', description: 'Workspace, repository-relative path, and index side.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the bounded patch.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) init(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Initialize a Git working tree in the Workspace\'s main directory when none encloses it.',
+        parameters: [{ name: 'request', description: 'Workspace to initialize.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) fetch(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Fetch every configured remote and prune deleted remote-tracking refs.',
+        parameters: [{ name: 'request', description: 'Workspace whose repository to fetch.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) pull(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Pull the current branch with fast-forward history only.',
+        parameters: [{ name: 'request', description: 'Workspace whose current branch to pull.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+        throws: ['RemoteError `workspace-git/no-upstream` when the branch has no upstream.'],
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) push(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Push the current branch to its configured upstream.',
+        parameters: [{ name: 'request', description: 'Workspace whose current branch to push.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+        throws: ['RemoteError `workspace-git/no-upstream` when the branch has no upstream.'],
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) checkout(request: GitBranchRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Switch to a local branch known to the repository.',
+        parameters: [{ name: 'request', description: 'Workspace and local branch name.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement; the current branch is a no-op.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) stage(request: GitPathRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Stage one repository-relative working change.',
+        parameters: [{ name: 'request', description: 'Workspace and path returned by status.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) unstage(request: GitPathRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Move one staged change back to the working tree.',
+        parameters: [{ name: 'request', description: 'Workspace and path returned by status.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) stageAll(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Stage every tracked, untracked, and deleted path in the repository.',
+        parameters: [{ name: 'request', description: 'Workspace whose changes to stage.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) unstageAll(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Move every staged change back to the working tree.',
+        parameters: [{ name: 'request', description: 'Workspace whose index to clear.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+      },
+      {
+        signature: '@Remote({ resources: { workspace: request => request.workspaceId } }) commit(request: GitCommitRequest, signal: AbortSignal): Promise<GitOperationValue>',
+        description: 'Commit the currently staged index with a non-empty message.',
+        parameters: [{ name: 'request', description: 'Workspace and commit message.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the operation acknowledgement.',
+        throws: ['RemoteError `workspace-git/nothing-to-commit` when the index has no staged changes.'],
+      },
+    ],
+  },
+  {
     key: 'workspaceRegistry',
     summary: 'Durable workspace registry.',
     description: 'Durable workspace registry. Startup waits for `sessionPersistence`, gives every version 2 record a default environment, indexes the stored Session headers, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.',
@@ -10071,6 +10171,90 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
+  },
+  {
+    name: 'GitBranches',
+    declaration: 'export interface GitBranches {\n    readonly branches: readonly GitBranchSummary[];\n}',
+  },
+  {
+    name: 'GitBranchRequest',
+    declaration: 'export interface GitBranchRequest extends GitWorkspaceRequest {\n    readonly branch: string;\n}',
+  },
+  {
+    name: 'GitBranchState',
+    declaration: 'export interface GitBranchState {\n    readonly name: string | null;\n    readonly oid: string | null;\n    readonly detached: boolean;\n    readonly upstream: string | null;\n    readonly ahead: number;\n    readonly behind: number;\n}',
+  },
+  {
+    name: 'GitBranchSummary',
+    declaration: 'export interface GitBranchSummary {\n    readonly name: string;\n    readonly current: boolean;\n    readonly upstream: string | null;\n}',
+  },
+  {
+    name: 'GitChange',
+    declaration: 'export interface GitChange {\n    readonly id: string;\n    readonly path: string;\n    readonly previousPath?: string;\n    readonly kind: GitChangeKind;\n    readonly staged: boolean;\n    readonly conflicted: boolean;\n}',
+  },
+  {
+    name: 'GitChangeKind',
+    declaration: 'export type GitChangeKind = \'added\' | \'modified\' | \'deleted\' | \'renamed\' | \'copied\' | \'type-changed\' | \'untracked\' | \'conflicted\';',
+  },
+  {
+    name: 'GitCommitDetail',
+    declaration: 'export interface GitCommitDetail {\n    readonly summary: GitCommitSummary;\n    readonly body: string;\n    readonly patch: string;\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'GitCommitDetailRequest',
+    declaration: 'export interface GitCommitDetailRequest extends GitWorkspaceRequest {\n    readonly commit: string;\n}',
+  },
+  {
+    name: 'GitCommitRequest',
+    declaration: 'export interface GitCommitRequest extends GitWorkspaceRequest {\n    readonly message: string;\n}',
+  },
+  {
+    name: 'GitCommitSummary',
+    declaration: 'export interface GitCommitSummary {\n    readonly hash: string;\n    readonly shortHash: string;\n    readonly author: string;\n    readonly authoredAt: string;\n    readonly refs: string;\n    readonly subject: string;\n}',
+  },
+  {
+    name: 'GitDiff',
+    declaration: 'export interface GitDiff {\n    readonly path: string;\n    readonly staged: boolean;\n    readonly patch: string;\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'GitDiffRequest',
+    declaration: 'export interface GitDiffRequest extends GitWorkspaceRequest {\n    readonly path: string;\n    readonly staged: boolean;\n}',
+  },
+  {
+    name: 'GitHistory',
+    declaration: 'export interface GitHistory {\n    readonly commits: readonly GitCommitSummary[];\n    readonly hasMore: boolean;\n}',
+  },
+  {
+    name: 'GitHistoryRequest',
+    declaration: 'export interface GitHistoryRequest extends GitWorkspaceRequest {\n    readonly skip?: number;\n}',
+  },
+  {
+    name: 'GitOperation',
+    declaration: 'export type GitOperation = \'status\' | \'history\' | \'branches\' | \'commit-detail\' | \'diff\' | \'init\' | \'fetch\' | \'pull\' | \'push\' | \'checkout\' | \'stage\' | \'unstage\' | \'stage-all\' | \'unstage-all\' | \'commit\';',
+  },
+  {
+    name: 'GitOperationValue',
+    declaration: 'export interface GitOperationValue {\n    readonly operation: GitOperation;\n}',
+  },
+  {
+    name: 'GitPathRequest',
+    declaration: 'export interface GitPathRequest extends GitWorkspaceRequest {\n    readonly path: string;\n}',
+  },
+  {
+    name: 'GitRepository',
+    declaration: 'export interface GitRepository {\n    readonly root: string;\n}',
+  },
+  {
+    name: 'GitStatus',
+    declaration: 'export interface GitStatus {\n    readonly repository: GitRepository | null;\n    readonly branch: GitBranchState;\n    readonly changes: readonly GitChange[];\n    readonly changesTruncated: boolean;\n    readonly remotes: readonly string[];\n}',
+  },
+  {
+    name: 'GitStatusRequest',
+    declaration: 'export type GitStatusRequest = GitWorkspaceRequest;',
+  },
+  {
+    name: 'GitWorkspaceRequest',
+    declaration: 'export interface GitWorkspaceRequest {\n    readonly workspaceId: WorkspaceId;\n}',
   },
   {
     name: 'GoalActivation',

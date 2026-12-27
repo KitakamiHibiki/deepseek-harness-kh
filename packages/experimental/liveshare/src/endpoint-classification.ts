@@ -155,6 +155,21 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'workspace/unarchiveSession': 'owner-only', // owner unarchives a Session
   'workspace/unpinSession': 'owner-only', // owner unpins a Session
   'workspace/updateEnvironment': 'owner-only', // owner replaces a saved environment's resources
+  'workspaceGit/branches': 'owner-only', // owner Workspace Git access
+  'workspaceGit/checkout': 'owner-only', // owner switches the Workspace Git branch
+  'workspaceGit/commit': 'owner-only', // owner commits the Workspace Git index
+  'workspaceGit/commitDetail': 'owner-only', // owner Workspace Git access
+  'workspaceGit/diff': 'owner-only', // owner Workspace Git access
+  'workspaceGit/fetch': 'owner-only', // owner fetches Workspace Git remotes
+  'workspaceGit/history': 'owner-only', // owner Workspace Git access
+  'workspaceGit/init': 'owner-only', // owner initializes a Workspace Git repository
+  'workspaceGit/pull': 'owner-only', // owner pulls the Workspace Git branch
+  'workspaceGit/push': 'owner-only', // owner pushes the Workspace Git branch
+  'workspaceGit/stage': 'owner-only', // owner stages a Workspace Git change
+  'workspaceGit/stageAll': 'owner-only', // owner stages all Workspace Git changes
+  'workspaceGit/status': 'owner-only', // owner Workspace Git access
+  'workspaceGit/unstage': 'owner-only', // owner unstages a Workspace Git change
+  'workspaceGit/unstageAll': 'owner-only', // owner unstages all Workspace Git changes
   'workspaceFiles/changes': 'owner-only', // owner Workspace file access
   'workspaceFiles/list': 'owner-only', // owner Workspace file access'
   'workspaceFiles/read': 'owner-only', // absolute paths reach files outside the Workspace, so no share offers it

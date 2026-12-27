@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/workspace/git/README.md
+/:
+  en: 5ec87009e59845c4
+  zh: f6deadafd174537f
+/deepseek-ai-dsh-workspace-git:
+  en: bd5dbf6007a28f84
+  zh: cd66e3f2391f8f8b
+/deepseek-ai-dsh-workspace-git/summary:
+  en: 0c63d561854d1e19
+  zh: cf657fdd3e563230
+/deepseek-ai-dsh-workspace-git/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 725b47765ee8f30b
+/deepseek-ai-dsh-workspace-git/use-this-package:
+  en: 83ee75827271d53c
+  zh: cd673837f4ec3e3d
+/deepseek-ai-dsh-workspace-git/use-this-package/configuration:
+  en: 80bcd379dafd2500
+  zh: f306208a0b302857
+/deepseek-ai-dsh-workspace-git/use-this-package/operations:
+  en: a3b4c70563873a39
+  zh: 30a16bf178dc71af
+/deepseek-ai-dsh-workspace-git/use-this-package/command-safety-and-failures:
+  en: 28cf074e0950f5a0
+  zh: 8ca14c2ecfacdc63
+/deepseek-ai-dsh-workspace-git/understand-the-implementation:
+  en: 7e928acf3bc12d97
+  zh: 325e58440caed6aa
+/deepseek-ai-dsh-workspace-git/further-exploration:
+  en: e750cadf45561efe
+  zh: 2654661961054980
+/deepseek-ai-dsh-workspace-git/model-experience:
+  en: 96fa4bc8343a789b
+  zh: 73a1c363683eafd8
+/deepseek-ai-dsh-workspace-git/model-experience/kv-cache-effect:
+  en: 338619ec23276648
+  zh: 84c4a0aec54330f9
+/deepseek-ai-dsh-workspace-git/known-limitations-and-deferred-work:
+  en: 133a962eac089335
+  zh: f2676b2b292b4b19
+/deepseek-ai-dsh-workspace-git/known-limitations-and-deferred-work/dev-note:
+  en: 1c36784e47434846
+  zh: 6e00c4e4fa812bc2

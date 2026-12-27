@@ -316,6 +316,13 @@ interface SessionActivity {
 
 第 2 步的监听器失败只记日志，不会使删除失败；没有释放的持有方会让第 3 步失败。删除不派发 `workspace/session-archived`，也不询问 `workspace/session-activity` 提供方：停止事件停止工作。被进程退出打断的删除不会恢复，也不派发通告，因此它的所有者清理不会执行；已删除会话的 Workspace 记账随后在读取时被过滤。删除失败时，已释放的 Agent 和已取消的工作不会撤销。[永久删除会话 Agent Note](../../.agents/notes/proposed/feature/2026-12-03-permanent-session-deletion.zh.md) 记录了被否决的方案。
 
+<a id="workspace-git"></a>
+## 工作区 Git
+
+可选的 [Workspace Git 包](../../packages/workspace/git/README.zh.md)提供 `ctx.workspaceGit` 与 `workspaceGit` Remote，以工作区默认环境的主目录为入口。它在 Host 上定位包住该目录的仓库，读取有上限的状态、分支、历史与差异数据，并接受仓库初始化、获取、仅快进的拉取、推送、切换本地分支、暂存、取消暂存及提交已暂存索引等明确操作。每次调用都指明工作区资源；文件路径须为经过校验的仓库相对路径，分支名须与 Host 的本地分支列表一致。Git 执行时不经过 shell 解释，不启用仓库钩子、外部 diff 驱动或 textconv，也不进行交互式凭据提示；每个工作区的写操作同一时间只运行一个。操作集合与失败词汇由该包的[约定与命令限制](../../packages/workspace/git/README.zh.md)负责。
+
+Web 客户端的 [Git 页面](../../packages/client/ui-git/README.zh.md)在此服务之上注册侧栏入口（位于“插件”之后），并展示当前工作区的历史、更改和差异。
+
 ## 消费方
 
 [`dsh-workspace-controller`](../../packages/api/workspace-controller) 经 `ctx.workspaceRegistry` 向 GUI 客户端提供工作区 CRUD 和环境资源的写入，[`dsh-session-controller`](../../packages/api/session-controller) 执行上文「先建会话再 attach」的流程。[dsh-agent-instructions](../../packages/context/agent-instructions) 尽管名字如此，却**不是**消费方：它在 agent 自己的 cwd 下发现 AGENTS.md 风格的指令文件，从不触碰 `ctx.workspaceRegistry`——两者共用的这个词指的是用户的工作目录，而非本注册表的实体。
@@ -783,6 +790,139 @@ scopeOf(sessionId: SessionId, signal?: AbortSignal): Promise<WorkspaceFileScope 
 Types: [SessionId](core.zh.md)
 
 Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
+
+<a id="ctxworkspacegit--workspacegitcontroller"></a>
+
+### `ctx.workspaceGit` — `WorkspaceGitController`
+
+Host owner of the `workspaceGit` Remote. Each call names a Workspace and is checked against that Workspace resource before invocation; this service never accepts a caller-supplied filesystem path or arbitrary Git arguments.
+
+```ts cordis-catalog
+/**
+ * Read the enclosing repository, branch, remotes, and working changes.
+ * @param request - Workspace to inspect.
+ * @param signal - caller cancellation for both Git queries.
+ * @returns the repository summary; `repository` is null outside a Git working tree.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async status(request: GitStatusRequest, signal: AbortSignal): Promise<GitStatus>
+
+/**
+ * Read one page of commit history, newest first.
+ * @param request - Workspace and number of newest commits to skip.
+ * @param signal - caller cancellation.
+ * @returns the page and whether an older commit remains.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async history(request: GitHistoryRequest, signal: AbortSignal): Promise<GitHistory>
+
+/**
+ * List local branches for the branch selector.
+ * @param request - Workspace to inspect.
+ * @param signal - caller cancellation.
+ * @returns local branches with their current and upstream markers.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async branches(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitBranches>
+
+/**
+ * Read one commit's metadata, message, and bounded patch.
+ * @param request - Workspace and full commit object id.
+ * @param signal - caller cancellation.
+ * @returns the commit detail with a shortened flag when its patch exceeded the cap.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async commitDetail(request: GitCommitDetailRequest, signal: AbortSignal): Promise<GitCommitDetail>
+
+/**
+ * Read the unified diff for one staged or unstaged working change.
+ * @param request - Workspace, repository-relative path, and index side.
+ * @param signal - caller cancellation.
+ * @returns the bounded patch.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) async diff(request: GitDiffRequest, signal: AbortSignal): Promise<GitDiff>
+
+/**
+ * Initialize a Git working tree in the Workspace's main directory when none encloses it.
+ * @param request - Workspace to initialize.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) init(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Fetch every configured remote and prune deleted remote-tracking refs.
+ * @param request - Workspace whose repository to fetch.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) fetch(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Pull the current branch with fast-forward history only.
+ * @param request - Workspace whose current branch to pull.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ * @throws RemoteError `workspace-git/no-upstream` when the branch has no upstream.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) pull(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Push the current branch to its configured upstream.
+ * @param request - Workspace whose current branch to push.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ * @throws RemoteError `workspace-git/no-upstream` when the branch has no upstream.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) push(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Switch to a local branch known to the repository.
+ * @param request - Workspace and local branch name.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement; the current branch is a no-op.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) checkout(request: GitBranchRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Stage one repository-relative working change.
+ * @param request - Workspace and path returned by status.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) stage(request: GitPathRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Move one staged change back to the working tree.
+ * @param request - Workspace and path returned by status.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) unstage(request: GitPathRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Stage every tracked, untracked, and deleted path in the repository.
+ * @param request - Workspace whose changes to stage.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) stageAll(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Move every staged change back to the working tree.
+ * @param request - Workspace whose index to clear.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) unstageAll(request: GitWorkspaceRequest, signal: AbortSignal): Promise<GitOperationValue>
+
+/**
+ * Commit the currently staged index with a non-empty message.
+ * @param request - Workspace and commit message.
+ * @param signal - caller cancellation.
+ * @returns the operation acknowledgement.
+ * @throws RemoteError `workspace-git/nothing-to-commit` when the index has no staged changes.
+ */
+@Remote({ resources: { workspace: request => request.workspaceId } }) commit(request: GitCommitRequest, signal: AbortSignal): Promise<GitOperationValue>
+```
+
+Source: [`packages/workspace/git/src/index.ts`](../../packages/workspace/git/src/index.ts)
 
 <a id="ctxworkspaceregistry--workspaceregistry"></a>
 

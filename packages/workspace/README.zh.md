@@ -25,6 +25,7 @@ workspace 家族让宿主产品持久保存命名且有序的项目列表，每�
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`workspace`](workspace/README.zh.md) | 提供命名且有序的项目、记在每个项目名下的会话，以及列出每个项目目录的已保存环境 | `ctx.workspaceRegistry` |
+| [`git`](git/README.zh.md) | 读取并操作包住工作区的 Git 仓库：状态、分支、历史、差异、获取、拉取、推送、暂存与提交 | `ctx.workspaceGit` |
 
 -----
 

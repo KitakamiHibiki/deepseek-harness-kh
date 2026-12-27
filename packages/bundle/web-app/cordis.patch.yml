@@ -100,6 +100,11 @@
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'
 
+    # Workspace Git status, history, diffs, and explicit branch/index/network
+    # operations over the workspaceGit Remote.
+    - id: workspace-git
+      name: '@deepseek-ai/dsh-workspace-git'
+
     - id: session-reference
       name: '@deepseek-ai/dsh-session-reference'
 
@@ -527,6 +532,10 @@
     # service mounted above.
     - id: ui-schedule
       name: '@deepseek-ai/dsh-client-ui-schedule'
+
+    # Current-Workspace Git page and its sidebar entry.
+    - id: ui-git
+      name: '@deepseek-ai/dsh-client-ui-git'
 
     # Session panel: the header toggle and the floating panel over the main
     # Conversation body, with the Environment section other plugins extend.

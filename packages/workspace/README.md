@@ -25,6 +25,7 @@ The workspace family lets a host product keep an ordered list of named projects,
 | Package | Role | ctx key |
 |---|---|---|
 | [`workspace`](workspace/README.md) | Provides named, ordered projects, the sessions each accounts, and the saved environment that lists each project's directories | `ctx.workspaceRegistry` |
+| [`git`](git/README.md) | Reads and operates on the Git repository enclosing a Workspace: status, branches, history, diffs, fetch, pull, push, staging, and commits | `ctx.workspaceGit` |
 
 -----
 
