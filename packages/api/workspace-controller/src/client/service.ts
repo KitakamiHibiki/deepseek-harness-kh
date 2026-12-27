@@ -157,6 +157,13 @@ export interface IWorkspaces {
    */
   unarchiveSession(sessionId: SessionId): Promise<void>
   /**
+   * Permanently delete one archived Session together with its subagent and
+   * side-conversation descendants.
+   * @param sessionId - archived Session to delete.
+   * @returns the deleted Session ids, root first.
+   */
+  deleteSession(sessionId: SessionId): Promise<readonly SessionId[]>
+  /**
    * Archive every unarchived Session of one Workspace, keeping the Workspace.
    * @param workspaceId - Workspace whose Sessions are archived.
    * @returns the Sessions this call archived, in Workspace order.
@@ -257,6 +264,12 @@ export class WorkspaceController extends Service implements IWorkspaces {
   async unarchiveSession(sessionId: SessionId): Promise<void> {
     const result = await this.model.unarchiveSession(sessionId)
     if (!result.ok) throw commandError('session unarchive', result.error)
+  }
+
+  async deleteSession(sessionId: SessionId): Promise<readonly SessionId[]> {
+    const result = await this.model.deleteSession(sessionId)
+    if (!result.ok) throw commandError('session delete', result.error)
+    return result.value.deletedSessionIds
   }
 
   async archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]> {

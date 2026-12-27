@@ -13,6 +13,10 @@ import {
   WorkspaceArchivedSessionPinError,
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
+  WorkspaceSessionDeleteFailedError,
+  WorkspaceSessionDeleteOriginError,
+  WorkspaceSessionDeleteUnsupportedError,
+  WorkspaceSessionReleaseTimeoutError,
   WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
 import { errorMessage } from '@deepseek-ai/dsh-error'
@@ -30,6 +34,8 @@ import type {
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
   WorkspaceDeleteRequest,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceDeleteValue,
   WorkspaceInsertBeforeRequest,
   WorkspaceInsertSessionBeforeRequest,
@@ -270,6 +276,62 @@ export class WorkspaceCommands {
   async unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue> {
     await this.ctx.workspaceRegistry.unarchiveSession(request.sessionId)
     return { archivedSessionIds: [...this.ctx.workspaceRegistry.archivedSessionIds] }
+  }
+
+  /**
+   * Permanently delete one archived Session together with its subagent and
+   * side-conversation descendants. An unarchived Session is refused as
+   * `workspace/session-not-archived` without a write. A Session still held by
+   * a writer or not released in time is refused as `workspace/session-delete-busy`;
+   * a removal failure reports its surviving members as
+   * `workspace/session-delete-failed`.
+   * @param request - archived Session identity to delete.
+   * @returns the deleted Session ids, root first.
+   */
+  async deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue> {
+    if (!this.ctx.workspaceRegistry.archivedSessionIds.includes(request.sessionId)) {
+      throw new RemoteError(
+        'workspace/session-not-archived',
+        `cannot delete session '${request.sessionId}': only archived sessions can be deleted`,
+        { sessionId: request.sessionId },
+      )
+    }
+    try {
+      const deletedSessionIds = await this.ctx.workspaceRegistry.deleteSession(request.sessionId)
+      return { deletedSessionIds: [...deletedSessionIds] }
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      if (error instanceof WorkspaceUnknownSessionError) {
+        throw new RemoteError('session/not-found', error.message, { sessionId: error.sessionId }, { cause: error })
+      }
+      if (error instanceof WorkspaceSessionDeleteFailedError) {
+        throw new RemoteError(
+          'workspace/session-delete-failed',
+          error.message,
+          { sessionId: error.sessionId, remainingSessionIds: [...error.remainingSessionIds] },
+          { cause: error },
+        )
+      }
+      if (error instanceof WorkspaceSessionReleaseTimeoutError
+        || (error instanceof Error && error.name === 'SessionAlreadyOwnedError')) {
+        throw new RemoteError(
+          'workspace/session-delete-busy',
+          error.message,
+          { sessionId: request.sessionId },
+          { cause: error },
+        )
+      }
+      if (error instanceof WorkspaceSessionDeleteOriginError
+        || error instanceof WorkspaceSessionDeleteUnsupportedError) {
+        throw new RemoteError(
+          'workspace/session-delete-failed',
+          error.message,
+          { sessionId: error.sessionId, remainingSessionIds: [error.sessionId] },
+          { cause: error },
+        )
+      }
+      throw error
+    }
   }
 
   /**

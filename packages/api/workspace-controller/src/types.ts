@@ -71,6 +71,24 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         readonly activity: readonly SessionActivity[]
       }[]
     }
+    /**
+     * Permanent deletion is offered only for archived Sessions, and this
+     * Session is not in the registry-global archive set.
+     */
+    'workspace/session-not-archived': { readonly sessionId: SessionId }
+    /**
+     * A Session in the deletion set is still held by a writer or did not
+     * release in time, so deletion refused it before removing stored history.
+     */
+    'workspace/session-delete-busy': { readonly sessionId: SessionId }
+    /**
+     * Permanent deletion failed after it held the deletion reservations;
+     * `remainingSessionIds` still exist and keep their registry state.
+     */
+    'workspace/session-delete-failed': {
+      readonly sessionId: SessionId
+      readonly remainingSessionIds: readonly SessionId[]
+    }
     /** The Session or its anchor is not in the Workspace's manual order. */
     'workspace/move-invalid': {
       readonly workspaceId: WorkspaceId
@@ -186,9 +204,19 @@ export interface WorkspaceUnarchiveSessionRequest {
   readonly sessionId: SessionId
 }
 
+/** Archived Session requested for permanent deletion, together with its subagent and side-conversation descendants. */
+export interface WorkspaceDeleteSessionRequest {
+  readonly sessionId: SessionId
+}
+
 /** Complete archived Session set after a mutation. */
 export interface WorkspaceArchiveValue {
   readonly archivedSessionIds: readonly SessionId[]
+}
+
+/** Sessions a permanent deletion removed, root first. */
+export interface WorkspaceDeleteSessionValue {
+  readonly deletedSessionIds: readonly SessionId[]
 }
 
 /** Workspace whose unarchived Sessions are requested for archival. */

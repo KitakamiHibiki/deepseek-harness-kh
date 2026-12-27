@@ -195,6 +195,7 @@ class FakeWorkspaces implements IWorkspaces {
   readonly list: MutableSource<WorkspaceSnapshot>
   readonly archiveCalls: SessionId[] = []
   readonly unarchiveCalls: SessionId[] = []
+  readonly deleteSessionCalls: SessionId[] = []
   onArchive: IWorkspaces['archiveSession'] = async (sessionId) => {
     this.list.update(state => ({
       ...state,
@@ -208,6 +209,8 @@ class FakeWorkspaces implements IWorkspaces {
       archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
     }))
   }
+
+  onDeleteSession: IWorkspaces['deleteSession'] = async sessionId => [sessionId]
 
   readonly archiveAllSessions = vi.fn<IWorkspaces['archiveAllSessions']>(async () => [])
   readonly environments: MutableSource<readonly EnvironmentView[]>
@@ -242,6 +245,11 @@ class FakeWorkspaces implements IWorkspaces {
   unarchiveSession(sessionId: SessionId): Promise<void> {
     this.unarchiveCalls.push(sessionId)
     return this.onUnarchive(sessionId)
+  }
+
+  deleteSession(sessionId: SessionId): Promise<readonly SessionId[]> {
+    this.deleteSessionCalls.push(sessionId)
+    return this.onDeleteSession(sessionId)
   }
 
   pinSession(sessionId: SessionId): Promise<void> {
@@ -1909,6 +1917,20 @@ describe('UiWorkspaceService', () => {
     b.workspaces.onUnarchive = () => Promise.reject(new Error('unarchive rejected'))
     await expect(b.uiWorkspace.unarchiveSession(idle)).rejects.toThrow('unarchive rejected')
     expect(b.workspaces.unarchiveCalls).toEqual([idle, idle])
+  })
+
+  it('forwards archived Session deletion, clears it from the main view, and preserves failures', async () => {
+    const b = bench()
+    b.workspaces.onDeleteSession = async () => [sid('old'), sid('old-child')]
+    await expect(b.uiWorkspace.deleteSession(sid('old'))).resolves.toEqual([sid('old'), sid('old-child')])
+    expect(b.workspaces.deleteSessionCalls).toEqual([sid('old')])
+
+    b.uiWorkspace.openSession(sid('current'))
+    await expect(b.uiWorkspace.deleteSession(sid('current'))).resolves.toEqual([sid('old'), sid('old-child')])
+    expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
+
+    b.workspaces.onDeleteSession = () => Promise.reject(new Error('delete rejected'))
+    await expect(b.uiWorkspace.deleteSession(sid('old'))).rejects.toThrow('delete rejected')
   })
 
   it('passes directory operations to the Host and preserves structured browse failures', async () => {

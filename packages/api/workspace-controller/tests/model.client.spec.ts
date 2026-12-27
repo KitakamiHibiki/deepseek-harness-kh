@@ -15,6 +15,8 @@ import type {
   WorkspaceArchiveAllSessionsValue,
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceDeleteRequest,
   WorkspaceDeleteValue,
   WorkspaceFollowFrame,
@@ -133,6 +135,10 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
     request: WorkspaceUnarchiveSessionRequest,
   ) => Promise<RemoteResult<WorkspaceArchiveValue>> = request =>
     Promise.resolve(remoteOk({ archivedSessionIds: [request.sessionId] }))
+  onDeleteSession: (
+    request: WorkspaceDeleteSessionRequest,
+  ) => Promise<RemoteResult<WorkspaceDeleteSessionValue>> = request =>
+    Promise.resolve(remoteOk({ deletedSessionIds: [request.sessionId] }))
   onPinSession: (
     request: WorkspacePinSessionRequest,
   ) => Promise<RemoteResult<WorkspacePinValue>> = request =>
@@ -192,6 +198,11 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
   unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<RemoteResult<WorkspaceArchiveValue>> {
     this.record('unarchiveSession', request)
     return this.onUnarchiveSession(request)
+  }
+
+  deleteSession(request: WorkspaceDeleteSessionRequest): Promise<RemoteResult<WorkspaceDeleteSessionValue>> {
+    this.record('deleteSession', request)
+    return this.onDeleteSession(request)
   }
 
   pinSession(request: WorkspacePinSessionRequest): Promise<RemoteResult<WorkspacePinValue>> {
@@ -462,6 +473,38 @@ describe('ClientWorkspaceModel', () => {
     gate.resolve(remoteOk({ archivedSessionIds: [] }))
     await expect(pending).resolves.toMatchObject({ ok: true })
     expect(model.getSnapshot().archivedSessionIds).toEqual(['first', 'second'])
+  })
+
+  it('forgets deleted Sessions from archive, pin and Workspace projections', async () => {
+    const remote = new FakeWorkspaceRemote()
+    const model = modelFor(remote)
+    baseline(
+      model,
+      [workspace('one', [sid('deleted'), sid('kept')]), workspace('two', [sid('child')])],
+      [sid('deleted'), sid('kept')],
+      [sid('child'), sid('kept')],
+    )
+    remote.onDeleteSession = request => Promise.resolve(remoteOk({
+      deletedSessionIds: [request.sessionId, sid('child')],
+    }))
+    await expect(model.deleteSession(sid('deleted'))).resolves.toMatchObject({ ok: true })
+    expect(remote.calls).toContainEqual({ method: 'deleteSession', request: { sessionId: 'deleted' } })
+    expect(model.getSnapshot().archivedSessionIds).toEqual(['kept'])
+    expect(model.getSnapshot().pinnedSessionIds).toEqual(['kept'])
+    expect(model.getSnapshot().items.map(item => item.sessionIds)).toEqual([['kept'], []])
+
+    const before = model.getSnapshot()
+    remote.onDeleteSession = () => Promise.resolve(workspaceError(
+      new RemoteError('workspace/session-delete-failed', 'failed', {
+        sessionId: sid('kept'), remainingSessionIds: [sid('kept')],
+      }),
+    ))
+    await expect(model.deleteSession(sid('kept'))).resolves.toMatchObject({ ok: false })
+    expect(model.getSnapshot()).toBe(before)
+
+    remote.onDeleteSession = () => Promise.resolve(remoteOk({ deletedSessionIds: [sid('missing')] }))
+    await expect(model.deleteSession(sid('missing'))).resolves.toMatchObject({ ok: true })
+    expect(model.getSnapshot()).toBe(before)
   })
 
   it('keeps the latest archive reply when overlapping requests settle out of order', async () => {

@@ -6557,6 +6557,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the complete resulting archive set.',
       },
       {
+        signature: '@Remote(\'deleteSession\') deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue>',
+        description: 'Permanently delete one archived Session together with its subagent and side-conversation descendants. The Session and those descendants leave session persistence, the registry, and stored history; only archived Sessions are eligible, and other callers are refused as `workspace/session-not-archived`.',
+        parameters: [{ name: 'request', description: 'archived Session identity to delete.' }],
+        returns: 'the deleted Session ids, root first.',
+      },
+      {
         signature: '@Remote(\'archiveAllSessions\') archiveAllSessions( request: WorkspaceArchiveAllSessionsRequest, ): Promise<WorkspaceArchiveAllSessionsValue>',
         description: 'Hide every unarchived Session of one Workspace from grouping surfaces, keeping the Workspace. Refused as `workspace/sessions-active` without a write while any of them has running work.',
         parameters: [{ name: 'request', description: 'Workspace identity.' }],
@@ -13192,7 +13198,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionStopRequest',
-    declaration: 'export interface SessionStopRequest {\n    readonly sessionIds: readonly SessionId[];\n}',
+    declaration: 'export interface SessionStopRequest {\n    readonly sessionIds: readonly SessionId[];\n    readonly reason?: \'archive\' | \'delete\';\n}',
   },
   {
     name: 'SessionStoredStateRows',
@@ -14857,6 +14863,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceDeleteRequest',
     declaration: 'export interface WorkspaceDeleteRequest {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
+    name: 'WorkspaceDeleteSessionRequest',
+    declaration: 'export interface WorkspaceDeleteSessionRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'WorkspaceDeleteSessionValue',
+    declaration: 'export interface WorkspaceDeleteSessionValue {\n    readonly deletedSessionIds: readonly SessionId[];\n}',
   },
   {
     name: 'WorkspaceDeleteValue',

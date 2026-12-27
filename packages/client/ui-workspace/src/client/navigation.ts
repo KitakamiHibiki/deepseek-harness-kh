@@ -467,6 +467,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     await this.workspaces.unarchiveSession(sessionId)
   }
 
+  async deleteSession(sessionId: SessionId): Promise<readonly SessionId[]> {
+    const deleted = await this.workspaces.deleteSession(sessionId)
+    if (this.mainReference?.sessionId === sessionId) this.clearMain()
+    return deleted
+  }
+
   async archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]> {
     const archived = await this.workspaces.archiveAllSessions(workspaceId)
     const current = this.mainReference?.sessionId

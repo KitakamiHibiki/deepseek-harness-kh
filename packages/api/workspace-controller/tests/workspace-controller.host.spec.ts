@@ -12,6 +12,8 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { RemoteError, type PeerId, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import WorkspaceRegistry, {
   EnvironmentResourcesInvalidError, EnvironmentUnknownError, type Environment,
+  WorkspaceSessionDeleteFailedError, WorkspaceSessionDeleteOriginError, WorkspaceSessionDeleteUnsupportedError,
+  WorkspaceSessionReleaseTimeoutError, WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
 import type { EnvironmentId, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import RemoteAccessService, { type RemoteAccessCondition, type RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
@@ -354,6 +356,59 @@ describe('WorkspaceController commands', () => {
     const failure = new Error('registry down')
     vi.spyOn(ctx.workspaceRegistry, 'archiveAllSessions').mockRejectedValueOnce(failure)
     await expect(controller.archiveAllSessions({ workspaceId: created.workspace.workspaceId })).rejects.toBe(failure)
+  })
+
+  it('deletes only archived Sessions and maps deletion failures', async () => {
+    const { controller, ctx, root } = await harness()
+    const created = await controller.create({ path: stageDir(root, 'delete-archived') })
+    const session = await createLiveSession(ctx, {
+      id: brandString<SessionId>('delete-me'),
+      meta: { cwd: created.workspace.path },
+    })
+    const deletion = vi.spyOn(ctx.workspaceRegistry, 'deleteSession')
+    await expect(controller.deleteSession({ sessionId: session.id })).rejects.toMatchObject({
+      code: 'workspace/session-not-archived',
+      details: { sessionId: session.id },
+    })
+    expect(deletion).not.toHaveBeenCalled()
+
+    await controller.archiveSession({ sessionId: session.id })
+    const child = brandString<SessionId>('deleted-child')
+    deletion.mockResolvedValueOnce([session.id, child])
+    await expect(controller.deleteSession({ sessionId: session.id })).resolves.toEqual({
+      deletedSessionIds: [session.id, child],
+    })
+    expect(deletion).toHaveBeenLastCalledWith(session.id)
+
+    const alreadyMapped = new RemoteError('fixture/failure', 'already mapped', {})
+    deletion.mockRejectedValueOnce(alreadyMapped)
+    await expect(controller.deleteSession({ sessionId: session.id })).rejects.toBe(alreadyMapped)
+
+    const failures: readonly [unknown, string, object][] = [
+      [new WorkspaceUnknownSessionError(session.id, 'delete'), 'session/not-found', { sessionId: session.id }],
+      [new WorkspaceSessionDeleteOriginError(session.id), 'workspace/session-delete-failed', {
+        sessionId: session.id, remainingSessionIds: [session.id],
+      }],
+      [new WorkspaceSessionDeleteUnsupportedError(session.id), 'workspace/session-delete-failed', {
+        sessionId: session.id, remainingSessionIds: [session.id],
+      }],
+      [new WorkspaceSessionDeleteFailedError(session.id, [session.id, child], new Error('io failed')),
+        'workspace/session-delete-failed', { sessionId: session.id, remainingSessionIds: [session.id, child] }],
+      [new WorkspaceSessionReleaseTimeoutError(session.id, [session.id], 3000), 'workspace/session-delete-busy', {
+        sessionId: session.id,
+      }],
+    ]
+    for (const [error, code, details] of failures) {
+      deletion.mockRejectedValueOnce(error)
+      await expect(controller.deleteSession({ sessionId: session.id })).rejects.toMatchObject({ code, details })
+    }
+
+    const owned = new Error('session owned')
+    owned.name = 'SessionAlreadyOwnedError'
+    deletion.mockRejectedValueOnce(owned)
+    await expect(controller.deleteSession({ sessionId: session.id })).rejects.toMatchObject({
+      code: 'workspace/session-delete-busy', details: { sessionId: session.id },
+    })
   })
 
   it('pins only known unarchived Sessions and unpins idempotently', async () => {

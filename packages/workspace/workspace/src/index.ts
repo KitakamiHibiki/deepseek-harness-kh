@@ -213,6 +213,8 @@ export interface ArchiveSessionOptions {
 export interface SessionStopRequest {
   /** The archived Session, or every member of a deletion set, root first. */
   readonly sessionIds: readonly SessionId[]
+  /** Whether this stop clears an archive or releases a permanent deletion set. */
+  readonly reason?: 'archive' | 'delete'
 }
 
 /** The members of one permanent deletion that are gone. */
@@ -859,7 +861,7 @@ export class WorkspaceRegistry extends Service {
    * its failures are logged whenever they settle.
    */
   private async stopDeletionSet(rootId: SessionId, sessionIds: readonly SessionId[]): Promise<void> {
-    const released = this.ctx.parallel('workspace/session-stop', { sessionIds }).then(() => true, (error: unknown) => {
+    const released = this.ctx.parallel('workspace/session-stop', { sessionIds, reason: 'delete' }).then(() => true, (error: unknown) => {
       this.logListenerFailures(error, `stopping deleted session(s) ${sessionIds.join(', ')} failed`)
       return true
     })
@@ -952,7 +954,7 @@ export class WorkspaceRegistry extends Service {
   /** Request every provider's stop; a failing provider is logged, never a reason to keep the session visible. */
   private async stopSessionActivity(sessionId: SessionId): Promise<void> {
     try {
-      await this.ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
+      await this.ctx.parallel('workspace/session-stop', { sessionIds: [sessionId], reason: 'archive' })
     } catch (error: unknown) {
       this.logListenerFailures(error, `stopping session '${sessionId}' for archive failed`)
     }

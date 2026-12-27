@@ -299,4 +299,20 @@ describe('SessionController facade', () => {
     await disposal
     await expect(waiting).resolves.toMatchObject({ done: true })
   })
+
+  it('announces every deleted stored Session as removed', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, { list: () => Promise.resolve([]) }) as never)
+    await createSessionTestController(ctx, defaults)
+    const removed: SessionId[] = []
+    ctx.on('api-session/removed', (sessionId) => { removed.push(sessionId) })
+    const sessionIds = [brandString<SessionId>('deleted-one'), brandString<SessionId>('deleted-child')]
+    ctx.emit('workspace/session-deleted', { sessionIds })
+    expect(removed).toEqual(sessionIds)
+    await ctx.fiber.dispose()
+  })
 })

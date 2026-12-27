@@ -305,10 +305,10 @@ interface SessionActivity {
 <a id="session-deletion"></a>
 ## Session deletion
 
-`deleteSession(sessionId)` permanently deletes a Session together with its subagent and side-conversation descendants and resolves the deleted ids, root first. The [deletion set](session.md#session-deletion-set) is computed once from the stored and live headers. Deletions run one at a time on a chain of their own; only the final registry update enters the registry write queue, so archive and pin calls for other Sessions do not wait for a deletion. The registry writes no state while a deletion runs, so admission gates do not block its members.
+`deleteSession(sessionId)` permanently deletes a Session together with its subagent and side-conversation descendants and resolves the deleted ids, root first. The Workspace Controller exposes `workspace/deleteSession` only for a Session in the archive set and refuses an unarchived id as `workspace/session-not-archived` before calling the registry. The [deletion set](session.md#session-deletion-set) is computed once from the stored and live headers. Deletions run one at a time on a chain of their own; only the final registry update enters the registry write queue, so archive and pin calls for other Sessions do not wait for a deletion. The registry writes no state while a deletion runs, so admission gates do not block its members.
 
 1. **Checks.** The root must be known (`WorkspaceUnknownSessionError`) and must not be a subagent whose creator still exists (`WorkspaceSessionDeleteOriginError`); session persistence must report `capabilities().delete` (`WorkspaceSessionDeleteUnsupportedError`). Nothing is written.
-2. **Stop.** `workspace/session-stop` (parallel), the archive stop event, is dispatched once with every member. Each provider stops the members' work, and each holder of a live Agent in the set releases it: drain its subagent descendants and dispose it, which stops the turn, cancels owned background work, and closes the write handle. An owner that needs its data or the Session logs to clean up records them now. The registry waits up to `deleteReleaseTimeoutMs` (default 3000); a timeout fails the deletion with `WorkspaceSessionReleaseTimeoutError` without changing registry state, while the listeners continue in the background.
+2. **Stop.** `workspace/session-stop` (parallel), the archive stop event, is dispatched once with every member. Each provider stops the members' work, and each holder of a live Agent in the set releases it: drain its subagent descendants and dispose it, which stops the turn, cancels owned background work, and closes the write handle. An owner that needs its data or the Session logs to clean up records them now. The registry waits up to `deleteReleaseTimeoutMs` (default 3000); a timeout fails the deletion with `WorkspaceSessionReleaseTimeoutError` without changing registry state, while the listeners continue in the background. `SessionStopRequest.reason` is `'archive'` for an archive stop and `'delete'` for a deletion stop, so the Session Controller releases its live Agent handles only for the latter and leaves archived Session summaries listed during archival.
 3. **Reservation.** The registry takes a [deletion reservation](persistence.md#session-deletion) for every member and holds it until removal ends. A member that another process still owns, including one this process failed to release or resumed after its release, throws `SessionAlreadyOwnedError`; any reservation already taken is released and the deletion fails without writing registry state.
 4. **Removal.** Each reservation deletes its stored history, descendants first, so a failed child leaves the root as the retry entry.
 5. **Registry update.** Inside the registry queue, after success or a removal failure: members that no longer exist leave the header index, every Workspace account, and the archive and pin sets; members that still exist keep their registry state. When some member survives, the call rejects with `WorkspaceSessionDeleteFailedError`, whose `remainingSessionIds` lists the survivors.
@@ -640,6 +640,17 @@ Host service backing the generated `ctx.remote.workspace` namespace.
  * @returns the complete resulting archive set.
  */
 @Remote('unarchiveSession') unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue>
+
+/**
+ * Permanently delete one archived Session together with its subagent and
+ * side-conversation descendants. The Session and those descendants leave
+ * session persistence, the registry, and stored history; only archived
+ * Sessions are eligible, and other callers are refused as
+ * `workspace/session-not-archived`.
+ * @param request - archived Session identity to delete.
+ * @returns the deleted Session ids, root first.
+ */
+@Remote('deleteSession') deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue>
 
 /**
  * Hide every unarchived Session of one Workspace from grouping surfaces,

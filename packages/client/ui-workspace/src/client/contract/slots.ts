@@ -414,6 +414,8 @@ export type RowToast =
   | { kind: 'pinFailed' }
   | { kind: 'unpinFailed' }
   | { kind: 'archivedNotOpenable' }
+  /** One archived Session and its descendants were permanently deleted. */
+  | { kind: 'sessionDeleted' }
   | { kind: 'defaultWorkspaceFailed' }
   | { kind: 'forkRequiresOpen'; sessionId: SessionId }
   | { kind: 'shortcutForkFailed'; reason: 'unavailable' | 'failed' }
@@ -469,6 +471,12 @@ export interface ArchiveSessionInjected {
   unarchiveSession: (sessionId: SessionId) => void
 }
 
+/** Delete action share: an archived row raises this confirmation request. */
+export interface DeleteSessionInjected {
+  /** Ask to permanently delete one archived Session after confirmation. */
+  requestSessionDelete: (sessionId: SessionId, displayTitle: string) => void
+}
+
 /**
  * A stop-and-archive confirmation the archive action asked for: the Host
  * refused the plain archive because this work still runs.
@@ -499,6 +507,29 @@ export interface SessionArchiveConfirmInjected {
    * raises the stopped-and-archived notice.
    */
   stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
+}
+
+/** A permanent-deletion confirmation for one archived Session. */
+export interface SessionDeleteConfirmRequest {
+  /** Archived Session to delete. */
+  sessionId: SessionId
+  /** The row's display title, named in the dialog. */
+  displayTitle: string
+}
+
+/**
+ * Permanent-deletion dialog share: the pending confirmation, its settlement,
+ * and the Host hop that deletes the archived Session.
+ */
+export interface SessionDeleteConfirmInjected {
+  hooks: {
+    /** The confirmation asked for, until the dialog consumes or cancels it. */
+    deleteRequest: HostObservable<SessionDeleteConfirmRequest | null>
+  }
+  /** Consume or cancel the pending confirmation. */
+  settleSessionDelete: () => void
+  /** Permanently delete the archived Session and raise its success notice. */
+  deleteSession: (sessionId: SessionId) => Promise<void>
 }
 
 /** Fork action share. */
@@ -572,6 +603,13 @@ export type SessionArchiveConfirmProps =
   & PropsLocale<'workspace'>
   & Omit<SessionArchiveConfirmInjected, 'hooks'>
   & PropsHooks<SessionArchiveConfirmInjected['hooks']>
+
+/** Props of the archived-Session delete dialog entry in `shell.overlay`. */
+export type SessionDeleteConfirmProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<SessionDeleteConfirmInjected, 'hooks'>
+  & PropsHooks<SessionDeleteConfirmInjected['hooks']>
 
 /** Props of the existing overlay's keyed notice dispatcher. */
 export type RowToastProps =

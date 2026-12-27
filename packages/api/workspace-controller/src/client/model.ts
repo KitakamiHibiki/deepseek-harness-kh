@@ -4,6 +4,7 @@ import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/remote'
 import { isRemoteFailure } from '@deepseek-ai/dsh-api-gateway/client'
 import type { RemoteFailure, RemoteResult, TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   EnvironmentId,
   EnvironmentResourcesCheckRequest,
@@ -18,6 +19,8 @@ import type {
   WorkspaceBaseline,
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceDeleteValue,
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
@@ -280,6 +283,21 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   /**
+   * Permanently delete one archived Session and forget its deleted members in
+   * the local projection immediately. A later follow baseline or increment
+   * remains authoritative.
+   * @param sessionId - archived Session to delete.
+   * @returns generated Remote result.
+   */
+  async deleteSession(
+    sessionId: WorkspaceDeleteSessionRequest['sessionId'],
+  ): Promise<RemoteResult<WorkspaceDeleteSessionValue>> {
+    const result = await this.remote.deleteSession({ sessionId })
+    if (result.ok) this.forgetSessions(result.value.deletedSessionIds)
+    return result
+  }
+
+  /**
    * Archive every unarchived Session of one Workspace and install the returned
    * complete archive set. A reply superseded by a later archive request or a
    * pushed set installs nothing.
@@ -501,6 +519,32 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     if (pinnedSessionIds.length === this.pinnedSessionIds.length
       && pinnedSessionIds.every((id, index) => id === this.pinnedSessionIds[index])) return
     this.pinnedSessionIds = [...pinnedSessionIds]
+    this.invalidate()
+  }
+
+  private forgetSessions(sessionIds: readonly SessionId[]): void {
+    const removed = new Set(sessionIds)
+    let changed = false
+    const archived = this.archivedSessionIds.filter(id => !removed.has(id))
+    if (archived.length !== this.archivedSessionIds.length) {
+      this.archiveRequestSeq++
+      this.archivedSessionIds = archived
+      changed = true
+    }
+    const pinned = this.pinnedSessionIds.filter(id => !removed.has(id))
+    if (pinned.length !== this.pinnedSessionIds.length) {
+      this.pinRequestSeq++
+      this.pinnedSessionIds = pinned
+      changed = true
+    }
+    const items = this.items.map((item) => {
+      const kept = item.sessionIds.filter(id => !removed.has(id))
+      if (kept.length === item.sessionIds.length) return item
+      changed = true
+      return { ...item, sessionIds: kept }
+    })
+    if (!changed) return
+    this.items = items
     this.invalidate()
   }
 

@@ -1287,6 +1287,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   EnvironmentUpdateRequest: 'workspace.md',
   EnvironmentValue: 'workspace.md',
   WorkspaceDeleteRequest: 'workspace.md',
+  WorkspaceDeleteSessionRequest: 'workspace.md',
+  WorkspaceDeleteSessionValue: 'workspace.md',
   WorkspaceDeleteValue: 'workspace.md',
   WorkspaceFollowFrame: 'workspace.md',
   WorkspaceId: 'workspace.md',

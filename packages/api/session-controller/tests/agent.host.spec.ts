@@ -243,3 +243,50 @@ describe('ApiSession creation', () => {
       .rejects.toThrow('failed to ensure project directory')
   })
 })
+
+describe('ApiSession Agent release', () => {
+  it('releases owned Agent handles only for permanent deletion stops', async () => {
+    const { ctx, agents } = await harness()
+    const firstMeta = header('release-first')
+    const secondMeta = header('release-second')
+    const first = unpublishedAgent(ctx, firstMeta)
+    const second = unpublishedAgent(ctx, secondMeta)
+    const disposeFirst = vi.fn(async () => {})
+    const disposeSecond = vi.fn(async () => {})
+    const resume = vi.spyOn(ctx.agents, 'resume')
+      .mockResolvedValueOnce({ agent: first, dispose: disposeFirst })
+      .mockResolvedValueOnce({ agent: second, dispose: disposeSecond })
+    await expect(agents.resolveObservedAgent(observationOf(firstMeta))).resolves.toEqual({ agent: first })
+    await expect(agents.resolveObservedAgent(observationOf(secondMeta))).resolves.toEqual({ agent: second })
+    expect(resume).toHaveBeenCalledTimes(2)
+
+    await ctx.parallel('workspace/session-stop', { sessionIds: [firstMeta.id], reason: 'archive' })
+    expect(disposeFirst).not.toHaveBeenCalled()
+    await ctx.parallel('workspace/session-stop', {
+      sessionIds: [firstMeta.id, secondMeta.id, brandString<SessionId>('not-owned')], reason: 'delete',
+    })
+    expect(disposeFirst).toHaveBeenCalledOnce()
+    expect(disposeSecond).toHaveBeenCalledOnce()
+    await ctx.parallel('workspace/session-stop', { sessionIds: [firstMeta.id], reason: 'delete' })
+    expect(disposeFirst).toHaveBeenCalledOnce()
+  })
+
+  it('settles every owned handle before reporting a disposal failure', async () => {
+    const { ctx, agents } = await harness()
+    const firstMeta = header('release-failing')
+    const secondMeta = header('release-surviving')
+    const first = unpublishedAgent(ctx, firstMeta)
+    const second = unpublishedAgent(ctx, secondMeta)
+    const disposeSecond = vi.fn(async () => {})
+    vi.spyOn(ctx.agents, 'resume')
+      .mockResolvedValueOnce({ agent: first, dispose: () => Promise.reject(new Error('dispose failed')) })
+      .mockResolvedValueOnce({ agent: second, dispose: disposeSecond })
+    await agents.resolveObservedAgent(observationOf(firstMeta))
+    await agents.resolveObservedAgent(observationOf(secondMeta))
+
+    await expect(ctx.parallel('workspace/session-stop', {
+      sessionIds: [firstMeta.id, secondMeta.id], reason: 'delete',
+    })).rejects.toThrow()
+    expect(disposeSecond).toHaveBeenCalledOnce()
+  })
+})

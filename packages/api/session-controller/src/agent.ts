@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-fs'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -118,6 +118,7 @@ export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
+  private readonly owned = new Map<SessionId, AgentHandle>()
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {}
@@ -127,6 +128,14 @@ export class ApiSessionAgentController {
    */
   initialize(): void {
     const ctx = this.ctx
+    ctx.on('agent/disposed', ({ agent }) => {
+      const owned = this.owned.get(agent.id)
+      if (owned?.agent === agent) this.owned.delete(agent.id)
+    })
+    ctx.on('workspace/session-stop', async ({ sessionIds, reason }) => {
+      if (reason !== 'delete') return
+      await this.releaseSessions(sessionIds)
+    })
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
       const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
@@ -160,6 +169,25 @@ export class ApiSessionAgentController {
    */
   async resolveObservedAgent(observation: SessionObservation): Promise<ApiSessionAgentResult> {
     return this.resolve(observation.header.id, observation)
+  }
+
+  /**
+   * Dispose the live Agent handles this controller owns for the named
+   * Sessions, releasing their persistence write locks. Every selected handle
+   * settles before the first failure is reported.
+   * @param sessionIds - Sessions whose live Agents are being released.
+   */
+  async releaseSessions(sessionIds: readonly SessionId[]): Promise<void> {
+    const releasing = new Set(sessionIds)
+    const handles: AgentHandle[] = []
+    for (const [sessionId, handle] of this.owned) {
+      if (!releasing.has(sessionId)) continue
+      this.owned.delete(sessionId)
+      handles.push(handle)
+    }
+    const results = await Promise.allSettled(handles.map(handle => handle.dispose()))
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure !== undefined) throw failure.reason
   }
 
   private async resolve(
@@ -312,11 +340,13 @@ export class ApiSessionAgentController {
     if (published !== undefined && hasApiSessionSubagentOwner(published)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
+    const handle = await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
       setup: composition.setup,
-    })).agent
+    })
+    this.owned.set(sessionId, handle)
+    return handle.agent
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -442,7 +472,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    const handle = await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -450,7 +480,9 @@ export class ApiSessionAgentController {
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
-    })).agent
+    })
+    this.owned.set(sessionId, handle)
+    return handle.agent
   }
 
   /** The canonical spelling of a project directory, which new headers record; see SessionHeader.cwd. */
