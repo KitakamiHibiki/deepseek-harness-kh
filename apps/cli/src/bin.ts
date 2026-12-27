@@ -16,6 +16,8 @@ import type { RunProfileOptions } from './profile-boot.ts'
 export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
   /** Permit plugin commands for Desktop's existing profile; reserved for its installed carrier. */
   manageDesktopProfile?: boolean
+  /** Desktop application executable supplied by an installed Desktop carrier. */
+  desktopExecutable?: string
 }
 
 /**
@@ -25,7 +27,7 @@ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
  */
 export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
-  const { manageDesktopProfile, ...profileOptions } = options
+  const { manageDesktopProfile, desktopExecutable, ...profileOptions } = options
   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
 
   switch (invocation.mode) {
@@ -53,6 +55,16 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     case 'plugin': {
       const { runPlugin } = await import('./plugin.ts')
       process.exitCode = await runPlugin(invocation.profile, invocation.args, options.packageManager)
+      break
+    }
+    case 'launch-desktop': {
+      const { launchDesktop } = await import('./launch-desktop.ts')
+      try {
+        await launchDesktop({ executable: desktopExecutable })
+      } catch (error) {
+        process.stderr.write(`dsh: ${error instanceof Error ? error.message : String(error)}\n`)
+        process.exitCode = 1
+      }
       break
     }
     case 'dump-config': {

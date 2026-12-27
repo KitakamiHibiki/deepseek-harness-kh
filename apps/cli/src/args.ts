@@ -47,6 +47,11 @@ interface PluginInvocation {
   args: string[]
 }
 
+/** Open the installed DeepSeek Harness desktop application. */
+interface DesktopInvocation {
+  mode: 'launch-desktop'
+}
+
 /**
  * {@link parseDshArgs} has already printed help, the version, or usage
  * diagnostics. The caller sets `process.exitCode` and returns so Node drains
@@ -58,7 +63,13 @@ interface ExitInvocation {
 }
 
 /** The resolved `dsh` invocation. */
-export type DshInvocation = ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation | ExitInvocation
+export type DshInvocation =
+  | ProfileInvocation
+  | DumpConfigInvocation
+  | DumpConfigSchemaInvocation
+  | PluginInvocation
+  | DesktopInvocation
+  | ExitInvocation
 
 /** Launcher flags for profile boot and configuration dumps. */
 interface BootOptions {
@@ -82,13 +93,14 @@ function selectProfile(value: string, previous?: string): string {
 
 function rejectElectronProfile(program: Command, profile: string): void {
   if (profile.toLowerCase() === 'desktop') {
-    program.error('error: profile "desktop" is managed exclusively by the Electron application')
+    program.error('error: profile "desktop" is managed exclusively by the Electron application; run "dsh desktop" to open the application')
   }
 }
 
 /** The launcher's own help text; each app prints its own. */
 const HELP_EXAMPLES = `
 Examples:
+  dsh desktop                               open the installed DeepSeek Harness desktop application
   dsh web                                   boot the web profile (same as: dsh --profile web)
   dsh rescue --from-default-profile web
                                             recreate rescue from the shipped web template, then boot it
@@ -152,7 +164,7 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
   program
     .name('dsh')
     .version(version, '-V, --version', 'output the version number')
-    .usage('[--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>')
+    .usage('[--profile] <name> [options] [app-args...]\n       dsh desktop\n       dsh plugin --profile <name> <pnpm-args...>')
     .description('dsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch layers under your own overrides.')
     .addHelpText('after', HELP_EXAMPLES)
     .exitOverride()
@@ -202,8 +214,15 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
       })
   }
 
+  if (first === 'desktop') {
+    program.command('desktop')
+      .description('open the installed DeepSeek Harness desktop application')
+      .helpOption('-h, --help', 'show this help')
+      .action(() => { resolved = { mode: 'launch-desktop' } })
+  }
+
   try {
-    const expanded = first !== undefined && !first.startsWith('-') && first !== 'plugin'
+    const expanded = first !== undefined && !first.startsWith('-') && first !== 'plugin' && first !== 'desktop'
       ? ['--profile', ...argv]
       : argv
     program.parse(expanded, { from: 'user' })

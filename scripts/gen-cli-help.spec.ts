@@ -61,13 +61,14 @@ describe('CLI help discovery', () => {
       visited.push(args.join(' '))
       if (args.length === 0) return 'Usage: dsh [--profile] <name>\n'
       if (args[0] === 'plugin') return 'Usage: dsh plugin --profile <name> <args...>\n'
+      if (args[0] === 'desktop') return 'Usage: dsh desktop [options]\n'
       const selected = args[0] === '--profile' ? args.slice(1) : args
       if (selected[1] === 'nested') return 'Usage: nested\n'
       return `Usage: ${selected[0]} [command]\n\nCommands:\n  nested  Run the nested command\n`
     }, ['web'])
-    expect(visited).toEqual(['', 'plugin', 'web', 'web nested', '--profile web'])
+    expect(visited).toEqual(['', 'plugin', 'desktop', 'web', 'web nested', '--profile web'])
     expect(pages.map(page => page.invocations)).toEqual([
-      ['dsh'], ['dsh plugin'], ['dsh web', 'dsh --profile web'],
+      ['dsh'], ['dsh plugin'], ['dsh desktop'], ['dsh web', 'dsh --profile web'],
       ['dsh web nested', 'dsh --profile web nested'],
     ])
   })
@@ -79,12 +80,13 @@ describe('CLI help discovery', () => {
       visited.push(args.join(' '))
       if (args.length === 0) return 'Usage: dsh\n'
       if (args[0] === 'plugin') return 'Usage: dsh plugin\n'
+      if (args[0] === 'desktop') return 'Usage: dsh desktop\n'
       const selected = args[0] === '--profile' ? args.slice(1) : args
       return selected[1] === 'serve' || selected[1] === 's' ? 'Usage: web serve\n' : parent
     }, ['web'])
-    expect(visited).toEqual(['', 'plugin', 'web', 'web serve', 'web s', 'web help', '--profile web'])
+    expect(visited).toEqual(['', 'plugin', 'desktop', 'web', 'web serve', 'web s', 'web help', '--profile web'])
     expect(pages.map(page => page.invocations)).toEqual([
-      ['dsh'], ['dsh plugin'], ['dsh web', 'dsh web help', 'dsh --profile web', 'dsh --profile web help'],
+      ['dsh'], ['dsh plugin'], ['dsh desktop'], ['dsh web', 'dsh web help', 'dsh --profile web', 'dsh --profile web help'],
       ['dsh web serve', 'dsh web s', 'dsh --profile web serve', 'dsh --profile web s'],
     ])
   })
@@ -100,7 +102,7 @@ describe('CLI help discovery', () => {
       return `Usage: ${args.join(' ')}\n`
     }, ['web', 'acp'])
     expect(topLevelHelpArgs(['web', 'acp']).map(args => args.join(' '))).toEqual(visited)
-    expect(visited).toEqual(['', 'plugin', 'acp', '--profile acp', 'web', '--profile web'])
+    expect(visited).toEqual(['', 'plugin', 'desktop', 'acp', '--profile acp', 'web', '--profile web'])
   })
 })
 

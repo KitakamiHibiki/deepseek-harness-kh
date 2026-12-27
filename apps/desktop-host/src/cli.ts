@@ -21,6 +21,7 @@ export function runtimeArchivePath(runtimeDir: string): string | undefined {
 export async function runDesktopCli(supportDir: string): Promise<void> {
   await runCli({
     manageDesktopProfile: true,
+    desktopExecutable: process.execPath,
     packageManager: {
       command: process.execPath,
       args: ['--expose-internals', join(supportDir, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')],

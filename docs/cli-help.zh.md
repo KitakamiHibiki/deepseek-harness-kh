@@ -13,6 +13,7 @@
 
 - [`dsh`](#dsh)
 - [`dsh plugin`](#dsh-plugin)
+- [`dsh desktop`](#dsh-desktop)
 - [`dsh acp`](#dsh-acp)
 - [`dsh cua-mcp`](#dsh-cua-mcp)
 - [`dsh headless`](#dsh-headless)
@@ -28,6 +29,7 @@
 
 ```text
 Usage: dsh [--profile] <name> [options] [app-args...]
+       dsh desktop
        dsh plugin --profile <name> <pnpm-args...>
 
 dsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch
@@ -51,6 +53,7 @@ Options:
                                  or --patch overlays and exit
 
 Examples:
+  dsh desktop                               open the installed DeepSeek Harness desktop application
   dsh web                                   boot the web profile (same as: dsh --profile web)
   dsh rescue --from-default-profile web
                                             recreate rescue from the shipped web template, then boot it
@@ -81,6 +84,20 @@ Options:
   --profile <name>  the profile whose plugins to manage (initialized on first
                     use)
   -h, --help        show this help
+```
+
+<a id="dsh-desktop"></a>
+## `dsh desktop`
+
+调用方式: `dsh desktop --help`
+
+```text
+Usage: dsh desktop [options]
+
+open the installed DeepSeek Harness desktop application
+
+Options:
+  -h, --help  show this help
 ```
 
 <a id="dsh-acp"></a>

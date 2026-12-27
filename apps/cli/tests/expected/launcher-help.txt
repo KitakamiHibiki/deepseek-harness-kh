@@ -1,4 +1,5 @@
 Usage: dsh [--profile] <name> [options] [app-args...]
+       dsh desktop
        dsh plugin --profile <name> <pnpm-args...>
 
 dsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch
@@ -22,6 +23,7 @@ Options:
                                  or --patch overlays and exit
 
 Examples:
+  dsh desktop                               open the installed DeepSeek Harness desktop application
   dsh web                                   boot the web profile (same as: dsh --profile web)
   dsh rescue --from-default-profile web
                                             recreate rescue from the shipped web template, then boot it

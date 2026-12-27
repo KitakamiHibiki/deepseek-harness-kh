@@ -15,7 +15,23 @@
 
 ManifestDPIAware true
 !ifndef BUILD_UNINSTALLER
+  !define /ifndef DSH_COMMAND_ENVIRONMENT_KEY "Environment"
+  !define /ifndef DSH_COMMAND_OWNER_KEY "Software\DeepSeekHarness\Command"
+  !define /ifndef DSH_COMMAND_MUTEX "default"
+
   !define MUI_CUSTOMFUNCTION_GUIINIT InstallerGuiInit
+
+  Function dshRegisterCommand
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\command-path.ps1 "${__FILEDIR__}\command-path.ps1"
+    File /oname=$PLUGINSDIR\install-registration.ps1 "${__FILEDIR__}\install-registration.ps1"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-registration.ps1" -Directory "$INSTDIR\resources\runtime\cli\bin" -EnvironmentKey "${DSH_COMMAND_ENVIRONMENT_KEY}" -OwnerKey "${DSH_COMMAND_OWNER_KEY}" -MutexName "${DSH_COMMAND_MUTEX}"'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      DetailPrint $1
+    ${EndIf}
+  FunctionEnd
 !endif
 
 !macro customHeader
@@ -263,6 +279,7 @@ ManifestDPIAware true
   ${EndIf}
   !insertmacro InstallerPublishStage 4
   !insertmacro dshFinishDirectories
+  Call dshRegisterCommand
   ${If} $RestartStatusJob != ""
   ${AndIf} $RestartStatusJob != 0
     System::Call 'kernel32::CloseHandle(p $RestartStatusJob)'

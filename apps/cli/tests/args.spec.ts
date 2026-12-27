@@ -82,7 +82,7 @@ describe('parseDshArgs', () => {
   })
 
   it.each([
-    [''], ['desktop'], ['Desktop'], ['DESKTOP'],
+    [''], ['Desktop'], ['DESKTOP'],
     ['custom', '--patch='], ['custom', '--from-default-profile='],
     ['custom', '--dump-config', '--dump-default-config'],
     ['custom', '--dump-default-config', '--patch', 'a.yml'],
@@ -157,11 +157,18 @@ describe('parseDshArgs', () => {
   })
 
   it.each([
-    ['desktop'], ['--profile', 'Desktop'],
+    ['--profile', 'Desktop'],
     ['desktop', '--dump-config'], ['DESKTOP', '--dump-default-config'],
     ['desktop', '--dump-config-schema'],
   ])('keeps Desktop boot and inspection reserved in its installed CLI: %j', (...argv: string[]) => {
     expect(exitCode(argv, true)).toBe(1)
+  })
+
+  it('routes dsh desktop to the installed desktop application', () => {
+    expect(parse(['desktop'])).toEqual({ mode: 'launch-desktop' })
+    expect(exitCode(['desktop', '--help'])).toBe(0)
+    expect(exitCode(['desktop', 'extra'])).toBe(1)
+    expect(exitCode(['desktop', '--dump-config'])).toBe(1)
   })
 
   it('routes profile and web config dumps', () => {
