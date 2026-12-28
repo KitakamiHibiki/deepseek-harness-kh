@@ -1892,6 +1892,27 @@ describe('UiWorkspaceService', () => {
     expect(b.workspaces.archiveCalls).toEqual([idle, idle])
   })
 
+  it('sinks newly archived Sessions below unarchived rows in saved Manual orders', async () => {
+    const items = [summary('one'), summary('two'), summary('three')]
+    const b = bench({
+      workspaces: workspaceState([workspace('alpha', items.map(item => item.id))]),
+      sessions: sessionState(items),
+    })
+    b.view.actions.setOrderBy('manual', {})
+    b.view.actions.setSessionOrder('alpha', ['one', 'two', 'three'], {})
+    b.view.actions.setSessionOrder(FLAT_SESSION_ORDER_KEY, ['one', 'two', 'three'], {})
+
+    await b.uiWorkspace.archiveSession(sid('two'))
+    expect(b.view.getSnapshot().sessionOrderByAccount).toMatchObject({
+      alpha: ['one', 'three', 'two'],
+      [FLAT_SESSION_ORDER_KEY]: ['one', 'three', 'two'],
+    })
+
+    b.view.actions.setSessionOrder('alpha', ['two', 'one', 'three'], {})
+    b.sessions.list.set(sessionState(items))
+    expect(b.view.getSnapshot().sessionOrderByAccount.alpha).toEqual(['two', 'one', 'three'])
+  })
+
   it('clears the selection only when a Workspace archive includes the selected Session', async () => {
     const b = bench()
     b.uiWorkspace.openSession(sid('current'))

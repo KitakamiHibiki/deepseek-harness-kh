@@ -596,6 +596,29 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('stored')).toBeTruthy()
   })
 
+  it.each(['workspace', 'flat', 'ungrouped'] as const)(
+    'shows archived %s rows below every unarchived row in Last updated order',
+    (mode) => {
+      const preferences = createWorkspaceViewStore().create()
+      preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')
+      const account = mode === 'flat' ? FLAT_SESSION_ORDER_KEY : mode === 'ungrouped' ? UNGROUPED_KEY : 'alpha'
+      preferences.actions.setGroupExpanded(account, true)
+      preferences.actions.setArchivedFilter('show')
+      localStorage.setItem('dsh.workspace.view.v5', JSON.stringify({ ...preferences.getSnapshot(), orderBy: 'updated' }))
+      mount({
+        useSessions: hook(sessionState([summary('fresh-archive', 100), summary('older-plain', 10)])),
+        useWorkspaces: hook(workspaceState(
+          mode === 'ungrouped' ? [] : [workspace('alpha', ['older-plain', 'fresh-archive'])],
+          [sid('fresh-archive')],
+        )),
+      })
+      const titles = screen.getAllByRole('treeitem')
+        .filter(row => row.getAttribute('aria-expanded') === null)
+        .map(row => row.querySelector('[class*="title"]')?.textContent)
+      expect(titles).toEqual(['older-plain', 'fresh-archive'])
+    },
+  )
+
   it('the archived filters are one exclusive choice and re-picking keeps it', () => {
     const b = mount({
       useSessions: hook(sessionState([summary('kept', 2), summary('stored', 1)])),

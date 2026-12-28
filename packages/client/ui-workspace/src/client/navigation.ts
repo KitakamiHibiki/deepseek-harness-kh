@@ -207,7 +207,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly directoryPicker: ClientRemote['directoryPicker'],
     private readonly workspaces: IWorkspaces,
     private readonly sessions: ISessions,
-    private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder' | 'placeForkOrder'>,
+    private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder' | 'placeForkOrder' | 'sinkArchivedOrder'>,
     private readonly notify: (toast: RowToast) => void,
     recentViewLimit: ObservableSnapshot<number | undefined>,
     private readonly openEditProject: (workspaceId: WorkspaceId) => void,
@@ -522,12 +522,27 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   private watchNavigation(): () => void {
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
+    let archivedSessionIds: ReadonlySet<SessionId> | undefined
+    const observeArchivedOrder = (workspace: WorkspaceSnapshot, sessions: SessionListState): void => {
+      if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
+      const next = new Set(workspace.archivedSessionIds)
+      const previous = archivedSessionIds
+      archivedSessionIds = next
+      if (previous === undefined) return
+      const newlyArchived = workspace.archivedSessionIds.filter(id => !previous.has(id))
+      if (newlyArchived.length === 0) return
+      this.view.sinkArchivedOrder(newlyArchived, pinOrderSource(workspace.items, sessions, {
+        pinnedSessionIds: workspace.pinnedSessionIds,
+        archivedSessionIds: workspace.archivedSessionIds,
+      }))
+    }
     const reconcile = (): void => {
       if (this.lifetime.signal.aborted) return
-      if (this.clearArchivedCurrent()) return
-      if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
+      observeArchivedOrder(workspace, sessions)
+      if (this.clearArchivedCurrent()) return
+      if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
       if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
       if (this.mainReference !== undefined) {
         initial = 'done'

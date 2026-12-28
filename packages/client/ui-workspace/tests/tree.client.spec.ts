@@ -169,6 +169,20 @@ describe('Session ordering', () => {
     )).toEqual([sid('tie-a'), sid('tie-b'), sid('older')])
   })
 
+  it('orders archived members after every unarchived member in recency order', () => {
+    const sessions = list(
+      summary('archived-newer', 30), summary('plain-older', 20),
+      summary('archived-older', 10), summary('plain-newer', 15),
+    )
+    expect(orderByRecency(
+      sessions.ids,
+      sessions.byId,
+      [sid('archived-newer'), sid('archived-older')],
+    )).toEqual([
+      sid('plain-older'), sid('plain-newer'), sid('archived-newer'), sid('archived-older'),
+    ])
+  })
+
   it('orders each partition strictly by Session recency, independent of pin-array order', () => {
     const sessions = list(summary('stale-pin', 10), summary('fresh-pin', 30), summary('plain', 20))
     const state = {
@@ -1083,6 +1097,46 @@ describe('createWorkspaceViewStore', () => {
     })
     expect(store.getSnapshot().sessionOrderByAccount)
       .toEqual({ alpha: ['old', 'new', 'archive'], beta: ['other-archive', 'missing-archive'] })
+  })
+
+  it('moves newly archived Sessions below unarchived members in complete saved Manual orders', () => {
+    const store = createWorkspaceViewStore().create()
+    const source = {
+      members: { alpha: [sid('one'), sid('two'), sid('three'), sid('archived')] },
+      summaries: list(
+        summary('one', 4), summary('two', 3), summary('three', 2), summary('archived', 1),
+      ).byId,
+      rowState: rowState({ archived: ['two', 'archived'] }),
+    }
+    store.actions.setOrderBy('manual', {})
+    store.actions.setSessionOrder('alpha', ['one', 'two', 'three', 'archived'], {})
+
+    store.actions.sinkArchivedOrder(['two'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.alpha)
+      .toEqual(['one', 'three', 'archived', 'two'])
+
+    store.actions.setSessionOrder('alpha', ['two', 'one', 'three', 'archived'], {})
+    store.actions.sinkArchivedOrder([], source)
+    expect(store.getSnapshot().sessionOrderByAccount.alpha)
+      .toEqual(['two', 'one', 'three', 'archived'])
+  })
+
+  it('only rewrites saved Manual orders when new archive memberships arrive', () => {
+    const source = {
+      members: { alpha: [sid('one'), sid('two'), sid('three')] },
+      summaries: list(summary('one', 3), summary('two', 2), summary('three', 1)).byId,
+      rowState: rowState({ archived: ['one', 'two'] }),
+    }
+    const store = createWorkspaceViewStore().create()
+    store.actions.setSessionOrder('alpha', ['one', 'two', 'three'], {})
+    store.actions.sinkArchivedOrder(['three'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['one', 'two', 'three'])
+
+    store.actions.setOrderBy('updated', {})
+    store.actions.setSessionOrder('alpha', ['one', 'two', 'three'], {})
+    store.actions.setOrderBy('updated', {})
+    store.actions.sinkArchivedOrder(['one'], source)
+    expect(store.getSnapshot().sessionOrderByAccount).toEqual({})
   })
 
   it('uses current saved positions when a Pin source carries an earlier order', () => {

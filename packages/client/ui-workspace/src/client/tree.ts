@@ -72,7 +72,7 @@ export interface SessionNode {
   failed: boolean
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
-  /** In the registry-global archive set: shown grayed in place and not openable. */
+  /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
   updatedAt: number
   /** Workspace root the Session works in; absent when the Host reports none or an empty path. */
@@ -150,18 +150,25 @@ export function workspaceLabel(cwd: string | undefined): string {
  * Project known account members by current Session recency.
  * @param sessionIds - authoritative account membership.
  * @param summaries - current Session summaries; members without a summary are omitted until it arrives.
- * @returns known members newest first, with Session identity as the deterministic tie-break.
+ * @param archivedSessionIds - archive set whose members trail all unarchived members.
+ * @returns known members newest first within the unarchived and archived partitions,
+ *   with Session identity as the deterministic tie-break.
  */
 export function orderByRecency(
   sessionIds: readonly SessionId[],
   summaries: SessionListState['byId'],
+  archivedSessionIds: readonly SessionId[] = [],
 ): SessionId[] {
+  const archived = new Set(archivedSessionIds)
   return sessionIds.flatMap((id) => {
     const summary = summaries[id]
     if (summary === undefined) return []
     return [{ id, rank: summary.updatedAt }]
   })
     .sort((a, b) => {
+      const archivedA = archived.has(a.id)
+      const archivedB = archived.has(b.id)
+      if (archivedA !== archivedB) return archivedA ? 1 : -1
       if (a.rank !== b.rank) return b.rank - a.rank
       return a.id < b.id ? -1 : 1
     })
@@ -262,7 +269,7 @@ function sessionVisible(
 export interface SessionRowState {
   /** Registry-global pin ids; pinned rows lead their section in the local order. */
   pinnedSessionIds: readonly SessionId[]
-  /** Archive set; members keep their slots and show grayed while visible. */
+  /** Archive set; members show grayed while visible. */
   archivedSessionIds: readonly SessionId[]
   /** Archived-row visibility choice applied to lists and search alike. */
   archivedFilter: ArchivedFilter
@@ -315,10 +322,11 @@ function orderedUngrouped(
   members: readonly SessionSummary[],
   stored: readonly string[] | undefined,
   summaries: SessionListState['byId'],
+  archived: ReadonlySet<SessionId>,
 ): SessionSummary[] {
   const byId = new Map(members.map(session => [session.id as string, session]))
   const ids = stored === undefined
-    ? orderByRecency(members.map(session => session.id), summaries)
+    ? orderByRecency(members.map(session => session.id), summaries, [...archived])
     : reconcileManualOrder(members.map(session => session.id), stored, summaries)
   return ids.flatMap((id) => {
     const session = byId.get(id)
@@ -371,7 +379,7 @@ function groupByWorkspace(
       undefined,
       undefined,
       '',
-      orderedUngrouped(stray, ungroupedOrder, list.byId),
+      orderedUngrouped(stray, ungroupedOrder, list.byId, archived),
     ))
   }
   return groups

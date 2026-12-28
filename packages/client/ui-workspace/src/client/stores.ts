@@ -72,6 +72,11 @@ type WorkspaceViewActions = {
     accountKeys: readonly string[],
     source: SessionOrderSource,
   ) => void
+  sinkArchivedOrder: (
+    draft: WorkspaceViewState,
+    newlyArchivedIds: readonly string[],
+    source: SessionOrderSource,
+  ) => void
   setArchivedFilter: (draft: WorkspaceViewState, filter: ArchivedFilter) => void
 }
 
@@ -141,6 +146,18 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
           const at = order.indexOf(sourceId)
           if (at === -1) continue
           d.sessionOrderByAccount[key] = [...order.slice(0, at), childId, ...order.slice(at)]
+        }
+      },
+      sinkArchivedOrder: (d, newlyArchivedIds, source) => {
+        if (d.orderBy !== 'manual' || newlyArchivedIds.length === 0) return
+        const newlyArchived = new Set(newlyArchivedIds)
+        for (const [key, members] of Object.entries(source.members)) {
+          const saved = d.sessionOrderByAccount[key]
+          if (saved === undefined) continue
+          const order = reconcileManualOrder(members, saved, source.summaries, source.rowState)
+          const moved = order.filter(id => newlyArchived.has(id))
+          if (moved.length === 0) continue
+          d.sessionOrderByAccount[key] = [...order.filter(id => !newlyArchived.has(id)), ...moved]
         }
       },
       setArchivedFilter: (d, filter: ArchivedFilter) => { d.archivedFilter = filter },
