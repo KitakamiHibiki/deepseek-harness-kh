@@ -379,6 +379,17 @@ export type WorkspaceBrowserInjected = {
   insertWorkspaceBefore: (workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId) => Promise<void>
   /** Remove a Session from the registry-global archived set (the search results' restore button). */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
+  /** Open the batch rename dialog for the archived Sessions selected together. */
+  requestArchivedRename: (sessionIds: readonly SessionId[], currentTitle: string) => void
+  /** Open the permanent-deletion confirmation for the archived Sessions selected together. */
+  requestArchivedDelete: (sessions: readonly ArchivedSessionReference[]) => void
+  /**
+   * Fork every named archived Session without navigating.
+   * @returns the Sessions whose fork failed; Host failures are reported by the owner.
+   */
+  forkSessions: (sessionIds: readonly SessionId[]) => Promise<readonly SessionId[]>
+  /** Copy every named Session id, one per line, and report the result through the notice channel. */
+  copySessionIds: (sessionIds: readonly SessionId[]) => Promise<void>
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
 }
@@ -532,6 +543,58 @@ export interface SessionDeleteConfirmInjected {
   deleteSession: (sessionId: SessionId) => Promise<void>
 }
 
+/** One archived Session named by a batch dialog. */
+export interface ArchivedSessionReference {
+  /** Session to act on. */
+  readonly sessionId: SessionId
+  /** Row display title shown in the confirmation. */
+  readonly displayTitle: string
+}
+
+/** One batch rename request for archived Sessions selected together. */
+export interface ArchivedBatchRenameRequest {
+  /** Selected Sessions that receive the confirmed title. */
+  readonly sessionIds: readonly SessionId[]
+  /** Draft seeded into the dialog; empty when several Sessions are selected. */
+  readonly currentTitle: string
+}
+
+/**
+ * Batch rename dialog share for archived selection actions: the pending request, its settlement,
+ * and the Host hop that renames every selected Session.
+ */
+export interface ArchivedBatchRenameInjected {
+  hooks: {
+    /** The rename asked for, until the dialog consumes or cancels it. */
+    archivedRenameRequest: HostObservable<ArchivedBatchRenameRequest | null>
+  }
+  /** Consume or cancel the pending request. */
+  settleArchivedRename: () => void
+  /** Rename every named Session and reject on the first Host refusal. */
+  renameSessions: (sessionIds: readonly SessionId[], title: string) => Promise<void>
+}
+
+/** One permanent-deletion request for archived Sessions selected together. */
+export interface ArchivedBatchDeleteRequest {
+  /** Selected archived Sessions, in list order. */
+  readonly sessions: readonly ArchivedSessionReference[]
+}
+
+/**
+ * Batch deletion dialog share for archived selection actions: the pending request, its settlement,
+ * and the Host hop that deletes every selected archived Session.
+ */
+export interface ArchivedBatchDeleteInjected {
+  hooks: {
+    /** The confirmation asked for, until the dialog consumes or cancels it. */
+    archivedDeleteRequest: HostObservable<ArchivedBatchDeleteRequest | null>
+  }
+  /** Consume or cancel the pending confirmation. */
+  settleArchivedDelete: () => void
+  /** Permanently delete every named archived Session and reject on the first Host refusal. */
+  deleteSessions: (sessionIds: readonly SessionId[]) => Promise<void>
+}
+
 /** Fork action share. */
 export interface ForkSessionInjected {
   /** Fork a Session at its last completed turn; the child arrives through the Host list. */
@@ -610,6 +673,20 @@ export type SessionDeleteConfirmProps =
   & PropsLocale<'workspace'>
   & Omit<SessionDeleteConfirmInjected, 'hooks'>
   & PropsHooks<SessionDeleteConfirmInjected['hooks']>
+
+/** Props of the archived batch-rename dialog entry in `shell.overlay`. */
+export type ArchivedBatchRenameDialogProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<ArchivedBatchRenameInjected, 'hooks'>
+  & PropsHooks<ArchivedBatchRenameInjected['hooks']>
+
+/** Props of the archived batch-delete dialog entry in `shell.overlay`. */
+export type ArchivedBatchDeleteDialogProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<ArchivedBatchDeleteInjected, 'hooks'>
+  & PropsHooks<ArchivedBatchDeleteInjected['hooks']>
 
 /** Props of the existing overlay's keyed notice dispatcher. */
 export type RowToastProps =

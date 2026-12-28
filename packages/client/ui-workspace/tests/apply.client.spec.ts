@@ -18,13 +18,15 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceBrowserInjected, WorkspacePickerInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import {
-  type ArchiveSessionInjected, type EditProjectDialogInjected, menuOpenStateFactory, type PinSessionInjected,
+  type ArchiveSessionInjected, type ArchivedBatchDeleteInjected, type ArchivedBatchRenameInjected,
+  type EditProjectDialogInjected, menuOpenStateFactory, type PinSessionInjected,
   type RowToastInjected, type SessionArchiveConfirmInjected, type SessionRenameDialogInjected,
   type WorkspaceViewStoreHandle,
 } from '../src/client/contract/slots.ts'
 import { EditProjectDialog } from '../src/client/EditProjectDialog.tsx'
 import { WorkspaceBrowser } from '../src/client/rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from '../src/client/session-actions/ArchiveSession.tsx'
+import { ArchivedBatchDeleteDialog, ArchivedBatchRenameDialog } from '../src/client/session-actions/ArchivedBulkDialogs.tsx'
 import { SessionDeleteConfirmDialog } from '../src/client/session-actions/DeleteSession.tsx'
 import { PinSessionRowButton } from '../src/client/session-actions/PinSession.tsx'
 import { SessionRenameDialog } from '../src/client/session-actions/RenameSession.tsx'
@@ -138,6 +140,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
   const fork = vi.fn<ISessions['fork']>(async () => sid('forked'))
   const pinSession = vi.fn(async () => undefined)
   const unpinSession = vi.fn(async () => undefined)
+  const deleteSession = vi.fn<IWorkspaces['deleteSession']>(async sessionId => [sessionId])
   // The Host snapshots the injected hooks derive from and a pin's order write
   // reads at completion; a test replaces them whole, so an unchanged snapshot
   // keeps its identity between reads.
@@ -162,6 +165,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
     insertBefore: vi.fn(async () => undefined),
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
+    deleteSession,
     archiveAllSessions: vi.fn(async (): Promise<readonly SessionId[]> => []),
     pinSession,
     unpinSession,
@@ -195,7 +199,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
   return {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, rename, updateEnvironment, checkResources, createSession, commands, accessSource,
     whenResourceAccess, stopGuard, status,
-    retain, using, selectPanel, searchStream, renameSession, binding, fork, pickDirectory, pinSession, unpinSession,
+    retain, using, selectPanel, searchStream, renameSession, binding, fork, pickDirectory, pinSession, unpinSession, deleteSession,
     workspacesSubscribe, initializeDefault, history, scope, sessionOf,
     setWorkspaces: (snapshot: WorkspaceSnapshot): void => { workspaceSnapshot = snapshot },
     setSessions: (snapshot: SessionListState): void => { sessionSnapshot = snapshot },
@@ -334,7 +338,7 @@ describe('ui-workspace apply', () => {
     // The row actions follow the browser's own declaration, whenever it lands.
     expect(after.slots.entries(MENU_ITEM)).toHaveLength(0)
     expect(after.slots.entries(ROW_ACTION)).toHaveLength(2)
-    expect(after.slots.entries('shell.overlay')).toHaveLength(5)
+    expect(after.slots.entries('shell.overlay')).toHaveLength(7)
   })
 
   it('declares the two Session row lists and registers the shipped actions and overlay surfaces into them', async () => {
@@ -361,6 +365,8 @@ describe('ui-workspace apply', () => {
       ['workspace.session-rename', undefined, SessionRenameDialog, 'workspace'],
       ['workspace.session-archive', undefined, SessionArchiveConfirmDialog, 'workspace'],
       ['workspace.session-delete', undefined, SessionDeleteConfirmDialog, 'workspace'],
+      ['workspace.archived-rename', undefined, ArchivedBatchRenameDialog, 'workspace'],
+      ['workspace.archived-delete', undefined, ArchivedBatchDeleteDialog, 'workspace'],
       ['workspace.row-toast', undefined, RowActionToast, undefined],
       ['workspace.edit-project', undefined, EditProjectDialog, 'workspace'],
     ])
@@ -753,6 +759,49 @@ describe('ui-workspace apply', () => {
     expect(unarchiveSession).toHaveBeenCalledWith('session')
   })
 
+  it('routes archived batch actions through their dialog shares and browser callbacks', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
+    const rename = faceOf(entry(b.slots, 'shell.overlay', 'workspace.archived-rename')) as ArchivedBatchRenameInjected
+    const deletion = faceOf(entry(b.slots, 'shell.overlay', 'workspace.archived-delete')) as ArchivedBatchDeleteInjected
+
+    browser.requestArchivedRename([sid('one'), sid('two')], '')
+    expect(rename.hooks.archivedRenameRequest.getSnapshot()).toEqual({
+      sessionIds: [sid('one'), sid('two')], currentTitle: '',
+    })
+    rename.settleArchivedRename()
+    expect(rename.hooks.archivedRenameRequest.getSnapshot()).toBeNull()
+    await rename.renameSessions([sid('one'), sid('two')], 'Batch title')
+    expect(b.renameSession).toHaveBeenCalledTimes(2)
+    expect(b.renameSession).toHaveBeenCalledWith('Batch title')
+
+    browser.requestArchivedDelete([{ sessionId: sid('one'), displayTitle: 'One' }])
+    expect(deletion.hooks.archivedDeleteRequest.getSnapshot()).toEqual({
+      sessions: [{ sessionId: sid('one'), displayTitle: 'One' }],
+    })
+    deletion.settleArchivedDelete()
+    expect(deletion.hooks.archivedDeleteRequest.getSnapshot()).toBeNull()
+    await deletion.deleteSessions([sid('one'), sid('two')])
+    expect(b.deleteSession.mock.calls.map(call => call[0])).toEqual([sid('one'), sid('two')])
+
+    const forkSession = vi.spyOn(b.ctx.uiWorkspace, 'forkSession')
+      .mockResolvedValueOnce(sid('one'))
+      .mockRejectedValueOnce(new Error('fork failed'))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    onTestFinished(() => { warning.mockRestore() })
+    await expect(browser.forkSessions([sid('one'), sid('two')])).resolves.toEqual([sid('two')])
+    expect(forkSession).toHaveBeenCalledTimes(2)
+
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.stubGlobal('document', {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    await browser.copySessionIds([sid('one'), sid('two')])
+    expect(writeText).toHaveBeenCalledWith('one\ntwo')
+  })
+
   it.each(['absent', 'cold', 'loading', 'error', 'closed'] as const)(
     'forks a %s source without opening it locally', async (state) => {
       const b = await bench()
@@ -1027,7 +1076,7 @@ describe('ui-workspace apply', () => {
     await fiber.await()
     expect(b.slots.entries(MENU_ITEM)).toHaveLength(0)
     expect(b.slots.entries(ROW_ACTION)).toHaveLength(2)
-    expect(b.slots.entries('shell.overlay')).toHaveLength(5)
+    expect(b.slots.entries('shell.overlay')).toHaveLength(7)
     await fiber.dispose()
     expect(b.slots.entries('sidebar.workspaces')).toHaveLength(0)
     expect(b.slots.entries('conversation.hero.workspace')).toHaveLength(0)

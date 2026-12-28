@@ -175,6 +175,10 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     notifyArchivedNotOpenable: vi.fn(),
     deleteWorkspace: vi.fn(async () => {}),
     unarchiveSession: vi.fn(async () => {}),
+    requestArchivedRename: vi.fn(),
+    requestArchivedDelete: vi.fn(),
+    forkSessions: vi.fn(async () => []),
+    copySessionIds: vi.fn(async () => {}),
     insertWorkspaceBefore: vi.fn(async () => {}),
     createWorkspace: vi.fn(async () => workspace('created', [])),
     useDirectoryFlow: bindSnapshotSelector({ getSnapshot: () => true, subscribe: () => () => {} }),
@@ -346,7 +350,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([summary('current', 1)], { main: sid('current') })),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['current'])])),
     })
-    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(within(screen.getByRole('tree', { name: '会话' })).getByText('alpha'))
     const current = screen.getByText('current').closest('[role="treeitem"]')
     expect(current?.getAttribute('aria-selected')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
@@ -527,11 +531,14 @@ describe('WorkspaceBrowser', () => {
         useWorkspaces: hook(workspaceState([workspace('alpha', ['alive', 'gone'])], [sid('gone')])),
       })
       expect(b.store.getSnapshot().archivedFilter).toBeUndefined()
-      expect(screen.getByText(shown('alive'))).toBeTruthy()
-      expect(screen.queryByText(shown('gone'))).toBeNull()
+      const workspaceTree = screen.getByRole('tree', { name: '会话' })
+      expect(within(workspaceTree).getByText(shown('alive'))).toBeTruthy()
+      expect(within(workspaceTree).queryByText(shown('gone'))).toBeNull()
+      expect(within(screen.getByRole('tree', { name: '已归档' })).getByText(shown('gone'))).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
       fireEvent.click(screen.getByRole('menuitem', { name: '全部对话（显示已归档）' }))
       expect(b.store.getSnapshot().archivedFilter).toBe('show')
+      expect(screen.queryByRole('tree', { name: '已归档' })).toBeNull()
       expect(screen.getByText(shown('gone'))).toBeTruthy()
     } finally {
       cleanup()
@@ -586,9 +593,10 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([summary('kept', 2), summary('stored', 1)])),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept', 'stored'])], [sid('stored')])),
     })
-    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(within(screen.getByRole('tree', { name: '会话' })).getByText('alpha'))
     expect(screen.getByText('kept')).toBeTruthy()
-    expect(screen.queryByText('stored')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('stored')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '已归档' })).getByText('stored')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '全部对话（显示已归档）' }))
@@ -624,7 +632,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([summary('kept', 2), summary('stored', 1)])),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept', 'stored'])], [sid('stored')])),
     })
-    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(within(screen.getByRole('tree', { name: '会话' })).getByText('alpha'))
     const pick = (name: string) => {
       fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
       fireEvent.click(screen.getByRole('menuitem', { name }))
@@ -652,7 +660,8 @@ describe('WorkspaceBrowser', () => {
     pick('隐藏已归档')
     expect(b.store.getSnapshot().archivedFilter).toBe('default')
     expect(screen.getByText('kept')).toBeTruthy()
-    expect(screen.queryByText('stored')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('stored')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '已归档' })).getByText('stored')).toBeTruthy()
   })
 
   it('仅显示已归档 hides Workspaces without archived Sessions', () => {
@@ -663,8 +672,8 @@ describe('WorkspaceBrowser', () => {
         [sid('stored')],
       )),
     })
-    expect(screen.getByText('alpha')).toBeTruthy()
-    expect(screen.getByText('beta')).toBeTruthy()
+    expect(within(screen.getByRole('tree', { name: '会话' })).getByText('alpha')).toBeTruthy()
+    expect(within(screen.getByRole('tree', { name: '会话' })).getByText('beta')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '仅显示已归档' }))
@@ -673,7 +682,7 @@ describe('WorkspaceBrowser', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '隐藏已归档' }))
-    expect(screen.getByText('beta')).toBeTruthy()
+    expect(within(screen.getByRole('tree', { name: '会话' })).getByText('beta')).toBeTruthy()
   })
 
   it('the empty 仅显示已归档 view names its filter and offers the way back', () => {
@@ -709,7 +718,8 @@ describe('WorkspaceBrowser', () => {
       fireEvent.click(screen.getByRole('menuitem', { name }))
     }
     choose('按工作区树')
-    const parentSection = screen.getByText('Projects').closest<HTMLElement>('[class*="groupSection"]')!
+    const workspaceTree = screen.getByRole('tree', { name: '会话' })
+    const parentSection = within(workspaceTree).getByText('Projects').closest<HTMLElement>('[class*="groupSection"]')!
     expect(within(parentSection).getByText('Child')).toBeTruthy()
 
     // Projects keeps no archived Sessions, so Child rises to the top level.
@@ -724,7 +734,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept', 'stored'])], [sid('stored')])),
     }
     const b = mount(seats)
-    fireEvent.click(screen.getByText('alpha'))
+    fireEvent.click(within(screen.getByRole('tree', { name: '会话' })).getByText('alpha'))
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '全部对话（显示已归档）' }))
     expect(b.store.getSnapshot().archivedFilter).toBe('show')
@@ -1256,7 +1266,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getAllByRole('treeitem').slice(1)[0]?.textContent).toContain('two')
   })
 
-  it('hides archived rows in both modes once the archive set carries them', () => {
+  it('moves archived rows from the workspace list into the archived section in both modes', () => {
     const b = mount({
       useSessions: hook(sessionState([summary('kept-s', 2), summary('gone-s', 1)])),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])])),
@@ -1266,11 +1276,129 @@ describe('WorkspaceBrowser', () => {
 
     // The archive-set echo hides the row in grouped and flat modes.
     rerender(b, { useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])], [sid('gone-s')])) })
-    expect(screen.queryByText('gone-s')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('gone-s')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '已归档' })).getByText('gone-s')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
     expect(screen.getByText('kept-s')).toBeTruthy()
-    expect(screen.queryByText('gone-s')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('gone-s')).toBeNull()
+    expect(within(screen.getByRole('tree', { name: '已归档' })).getByText('gone-s')).toBeTruthy()
+  })
+
+  it('offers the workspace grouping and ordering choices in the archived section without its filter', () => {
+    const b = mount({
+      useSessions: hook(sessionState([summary('kept', 2), summary('stored', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['kept', 'stored'])], [sid('stored')])),
+    })
+    const archived = () => screen.getByRole('tree', { name: '已归档' })
+    expect(within(archived()).getByText('alpha')).toBeTruthy()
+    expect(within(archived()).getByText('stored')).toBeTruthy()
+    expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('stored')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '已归档视图选项' }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '按工作区', '按工作区树', '单列表', '手动排序', '最近更新',
+    ])
+    expect(screen.queryByRole('menuitem', { name: '隐藏已归档' })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
+    expect(b.store.getSnapshot().groupBy).toBe('flat')
+    expect(within(archived()).queryByText('alpha')).toBeNull()
+    expect(within(archived()).getByText('stored')).toBeTruthy()
+  })
+
+  it('toggles archived selection with Ctrl and extends it with Shift', () => {
+    mount({
+      useSessions: hook(sessionState([summary('a', 3), summary('b', 2), summary('c', 1)])),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['a', 'b', 'c'])],
+        [sid('a'), sid('b'), sid('c')],
+      )),
+    })
+    const archived = () => screen.getByRole('tree', { name: '已归档' })
+    const row = (id: string) => within(archived()).getByText(id).closest('[role="treeitem"]') as HTMLElement
+    const selected = (id: string) => row(id).getAttribute('aria-selected')
+
+    fireEvent.click(row('a'), { ctrlKey: true })
+    expect(selected('a')).toBe('true')
+    expect(screen.getByText('已选择 1 项')).toBeTruthy()
+
+    fireEvent.click(row('c'), { shiftKey: true })
+    for (const id of ['a', 'b', 'c']) expect(selected(id)).toBe('true')
+    expect(screen.getByText('已选择 3 项')).toBeTruthy()
+
+    fireEvent.click(row('b'), { ctrlKey: true })
+    expect(selected('b')).toBe('false')
+    expect(selected('a')).toBe('true')
+    expect(selected('c')).toBe('true')
+    expect(screen.getByText('已选择 2 项')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '清除选择' }))
+    for (const id of ['a', 'b', 'c']) expect(selected(id)).toBe('false')
+    expect(screen.queryByRole('toolbar', { name: '已归档会话批量操作' })).toBeNull()
+  })
+
+  it('batch-unarchives every selected archived Session', async () => {
+    const unarchiveSession = vi.fn<WorkspaceBrowserProps['unarchiveSession']>(async () => {})
+    mount({
+      useSessions: hook(sessionState([summary('a', 3), summary('b', 2), summary('c', 1)])),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['a', 'b', 'c'])],
+        [sid('a'), sid('b'), sid('c')],
+      )),
+      unarchiveSession,
+    })
+    const archived = () => screen.getByRole('tree', { name: '已归档' })
+    const row = (id: string) => within(archived()).getByText(id).closest('[role="treeitem"]') as HTMLElement
+    fireEvent.click(row('a'), { ctrlKey: true })
+    fireEvent.click(row('c'), { shiftKey: true })
+    fireEvent.click(screen.getByRole('button', { name: '取消归档' }))
+    await waitFor(() => {
+      expect(unarchiveSession.mock.calls.map(call => call[0])).toEqual([sid('a'), sid('b'), sid('c')])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('toolbar', { name: '已归档会话批量操作' })).toBeNull()
+    })
+  })
+
+  it('routes selected archived rows to batch rename, delete, fork, and copy actions', async () => {
+    const requestArchivedRename = vi.fn()
+    const requestArchivedDelete = vi.fn()
+    const forkSessions = vi.fn(async () => [])
+    const copySessionIds = vi.fn(async () => {})
+    mount({
+      useSessions: hook(sessionState([summary('a', 3), summary('b', 2), summary('c', 1)])),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['a', 'b', 'c'])],
+        [sid('a'), sid('b'), sid('c')],
+      )),
+      requestArchivedRename,
+      requestArchivedDelete,
+      forkSessions,
+      copySessionIds,
+    })
+    const archived = () => screen.getByRole('tree', { name: '已归档' })
+    const row = (id: string) => within(archived()).getByText(id).closest('[role="treeitem"]') as HTMLElement
+    fireEvent.click(row('a'), { ctrlKey: true })
+    fireEvent.click(row('c'), { shiftKey: true })
+
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    expect(requestArchivedRename).toHaveBeenCalledWith([sid('a'), sid('b'), sid('c')], '')
+
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }))
+    expect(requestArchivedDelete).toHaveBeenCalledWith([
+      { sessionId: sid('a'), displayTitle: 'a' },
+      { sessionId: sid('b'), displayTitle: 'b' },
+      { sessionId: sid('c'), displayTitle: 'c' },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: '分叉会话' }))
+    await waitFor(() => {
+      expect(forkSessions).toHaveBeenCalledWith([sid('a'), sid('b'), sid('c')])
+    })
+    fireEvent.click(screen.getByRole('button', { name: '复制 Session ID' }))
+    await waitFor(() => {
+      expect(copySessionIds).toHaveBeenCalledWith([sid('a'), sid('b'), sid('c')])
+    })
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)(
@@ -1292,7 +1420,7 @@ describe('WorkspaceBrowser', () => {
           [sid('p'), sid('q')],
         )),
       })
-      const names = () => screen.getAllByRole('treeitem')
+      const names = () => within(screen.getByRole('tree', { name: '会话' })).getAllByRole('treeitem')
         .filter(row => row.getAttribute('aria-expanded') === null)
         .map(row => row.querySelector('[class*="title"]')?.textContent)
       expect(names()).toEqual(['p', 'q', 'a', 'b', 'c'])

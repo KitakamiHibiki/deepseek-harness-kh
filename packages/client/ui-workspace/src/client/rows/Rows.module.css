@@ -25,6 +25,17 @@
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
+.sessionRow.choiceSelected {
+  background-color: var(--dsw-alias-interactive-bg-active);
+}
+
+.selectionMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-state-business-primary);
+}
+
 .dragPreview {
   background: var(--dsw-specific-sidebar-fill);
 }
@@ -312,6 +323,10 @@
 @media (hover: hover) {
   .sessionRow:hover {
     background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .sessionRow.choiceSelected:hover {
+    background-color: var(--dsw-alias-interactive-bg-active);
   }
 
   .sessionRow:hover .rowActions,

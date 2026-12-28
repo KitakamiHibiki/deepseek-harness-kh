@@ -33,7 +33,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 // Type-only: pulls the useSessionStatus root standard-hook merge.
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import {
-  type ArchiveSessionInjected, type DeleteSessionInjected, type DirectoryFlowSlotName, type EditProjectDialogInjected,
+  type ArchiveSessionInjected, type ArchivedBatchDeleteInjected, type ArchivedBatchDeleteRequest,
+  type ArchivedBatchRenameInjected, type ArchivedBatchRenameRequest,
+  type DeleteSessionInjected, type DirectoryFlowSlotName, type EditProjectDialogInjected,
   type ForkSessionInjected, menuOpenStateFactory, type PinSessionInjected, type SessionArchiveConfirmInjected,
   type SessionArchiveConfirmRequest, type SessionDeleteConfirmInjected, type SessionDeleteConfirmRequest,
   type RenameSessionInjected, type RowToast, type RowToastInjected, type RowToastState, type SessionRenameDialogInjected,
@@ -45,6 +47,7 @@ import { UiWorkspaceService } from './navigation.ts'
 import { createWorkspaceViewStore } from './stores.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
+import { ArchivedBatchDeleteDialog, ArchivedBatchRenameDialog } from './session-actions/ArchivedBulkDialogs.tsx'
 import { SessionDeleteConfirmDialog } from './session-actions/DeleteSession.tsx'
 import { derive } from './session-actions/derived.ts'
 import { registerSessionMenus } from './session-actions/context-menus.tsx'
@@ -221,7 +224,15 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const renameRequest = derive(shortcutControls.state, state => state.renameTarget)
   const archiveRequest = createSnapshotStore<SessionArchiveConfirmRequest | null>(null)
   const deleteRequest = createSnapshotStore<SessionDeleteConfirmRequest | null>(null)
+  const archivedRenameRequest = createSnapshotStore<ArchivedBatchRenameRequest | null>(null)
+  const archivedDeleteRequest = createSnapshotStore<ArchivedBatchDeleteRequest | null>(null)
   const requestSessionRename = shortcutControls.rename
+  const requestArchivedRename = (sessionIds: readonly SessionId[], currentTitle: string): void => {
+    archivedRenameRequest.set({ sessionIds, currentTitle })
+  }
+  const requestArchivedDelete = (sessions: ArchivedBatchDeleteRequest['sessions']): void => {
+    archivedDeleteRequest.set({ sessions })
+  }
   const unarchiveSession = (sessionId: SessionId): void => {
     uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
       console.warn('session unarchive rejected:', reason)
@@ -304,29 +315,64 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
       notify({ kind: 'sessionDeleted' })
     },
   })
+  const forkSession = (sessionId: SessionId): Promise<SessionId> => uiWorkspace.forkSession(sessionId, (childId) => {
+    ctx.get('productAnalytics')?.track('branch_session_click', { session_id: childId, parent_session_id: sessionId, click_position: 'sidebar' })
+  }, { allowMigration: false })
+  const reportForkFailure = (sessionId: SessionId, error: unknown): void => {
+    if (error instanceof Error && error.name === 'SessionForkError'
+      && (error as SessionForkError).rpcError.code === 'session/migration-required') {
+      notify({ kind: 'forkRequiresOpen', sessionId })
+    } else {
+      console.warn('session fork rejected:', error)
+    }
+  }
   const forkInjected = (): ForkSessionInjected => ({
     forkSession: (sessionId) => {
-      uiWorkspace.forkSession(sessionId, (childId) => {
-        ctx.get('productAnalytics')?.track('branch_session_click', { session_id: childId, parent_session_id: sessionId, click_position: 'sidebar' })
-      }, { allowMigration: false }).catch((error: unknown) => {
-        if (error instanceof Error && error.name === 'SessionForkError'
-          && (error as SessionForkError).rpcError.code === 'session/migration-required') {
-          notify({ kind: 'forkRequiresOpen', sessionId })
-        }
-      })
+      forkSession(sessionId).catch((error: unknown) => { reportForkFailure(sessionId, error) })
     },
   })
+  const forkSessions = async (sessionIds: readonly SessionId[]): Promise<readonly SessionId[]> => {
+    const failed: SessionId[] = []
+    for (const sessionId of sessionIds) {
+      try {
+        await forkSession(sessionId)
+      } catch (error: unknown) {
+        reportForkFailure(sessionId, error)
+        failed.push(sessionId)
+      }
+    }
+    return failed
+  }
   const sessionIdInjected = (): SessionIdInjected => ({
     copySessionId: async (sessionId) => {
       const copied = await writeClipboard(sessionId)
       notify({ kind: copied ? 'sessionIdCopied' : 'sessionIdCopyFailed' })
     },
   })
+  const copySessionIds = async (sessionIds: readonly SessionId[]): Promise<void> => {
+    const copied = await writeClipboard(sessionIds.join('\n'))
+    notify({ kind: copied ? 'sessionIdCopied' : 'sessionIdCopyFailed' })
+  }
   const renameInjected = (): RenameSessionInjected => ({ requestSessionRename })
   const renameDialogInjected = (): SessionRenameDialogInjected => ({
     hooks: { renameRequest },
     settleSessionRename: shortcutControls.closeRename,
     renameSession,
+  })
+  const archivedRenameInjected = (): ArchivedBatchRenameInjected => ({
+    hooks: { archivedRenameRequest },
+    settleArchivedRename: () => { archivedRenameRequest.set(null) },
+    renameSessions: async (sessionIds, title) => {
+      for (const sessionId of sessionIds) await renameSession(sessionId, title)
+    },
+  })
+  const archivedDeleteInjected = (): ArchivedBatchDeleteInjected => ({
+    hooks: { archivedDeleteRequest },
+    settleArchivedDelete: () => { archivedDeleteRequest.set(null) },
+    deleteSessions: async (sessionIds) => {
+      for (const sessionId of sessionIds) await uiWorkspace.deleteSession(sessionId)
+      notify({ kind: 'sessionDeleted' })
+    },
   })
   const toastActions = {
     undoArchive: unarchiveSession,
@@ -431,6 +477,10 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
     unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
+    requestArchivedRename,
+    requestArchivedDelete,
+    forkSessions,
+    copySessionIds,
     createWorkspace: input => workspaces.create(input),
     requestSearch: shortcutControls.search,
     requestAddWorkspace: shortcutControls.add,
@@ -490,6 +540,12 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     yield ctx.slots.register({
       name: 'shell.overlay', id: 'workspace.session-delete', locale: NS, inject: deleteConfirmInjected,
     }, SessionDeleteConfirmDialog)
+    yield ctx.slots.register({
+      name: 'shell.overlay', id: 'workspace.archived-rename', locale: NS, inject: archivedRenameInjected,
+    }, ArchivedBatchRenameDialog)
+    yield ctx.slots.register({
+      name: 'shell.overlay', id: 'workspace.archived-delete', locale: NS, inject: archivedDeleteInjected,
+    }, ArchivedBatchDeleteDialog)
     yield ctx.slots.register({
       name: 'shell.overlay', id: 'workspace.row-toast', inject: rowToastInjected,
       children: { 'workspace.toast': { kind: 'keyed', scope: 'root' } },

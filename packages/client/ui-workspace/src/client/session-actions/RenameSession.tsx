@@ -1,9 +1,7 @@
 /** Rename dialog shared by Session menus, shortcuts, and title double-clicks. */
 import { useCallback, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type {
-  SessionRenameDialogInjected, SessionRenameDialogProps, SessionRenameTarget,
-} from '../contract/slots.ts'
+import type { SessionRenameDialogProps } from '../contract/slots.ts'
 import css from '../rows/WorkspaceBrowser.module.css'
 
 /**
@@ -17,26 +15,37 @@ import css from '../rows/WorkspaceBrowser.module.css'
  */
 export function SessionRenameDialog({ useRenameRequest, settleSessionRename, renameSession, t }: SessionRenameDialogProps) {
   const request = useRenameRequest(pending => pending)
+  const onConfirm = useCallback((title: string): Promise<void> =>
+    request === null ? Promise.resolve() : renameSession(request.sessionId, title),
+  [renameSession, request])
   if (request === null) return null
   return (
-    <RenameForm
+    <SessionRenameForm
       key={request.sessionId}
-      request={request}
-      renameSession={renameSession}
-      onSettle={settleSessionRename}
+      currentTitle={request.currentTitle}
+      title={t('rename.session.title')}
+      onConfirm={onConfirm}
+      onClose={settleSessionRename}
       t={t}
     />
   )
 }
 
-/** One request's dialog: the draft seeds from the request on mount; in-flight and error state die with it. */
-function RenameForm({ request, renameSession, onSettle, t }: {
-  request: SessionRenameTarget
-  renameSession: SessionRenameDialogInjected['renameSession']
-  onSettle: () => void
+/**
+ * Shared Session rename dialog body for one Session or an archived selection. The draft seeds from
+ * the request on mount; in-flight and error state die with the dialog.
+ * @param props - initial title, dialog copy, confirmation hop, close callback, and locale seat.
+ * @returns the rename dialog.
+ */
+export function SessionRenameForm({ currentTitle, title, description, onConfirm, onClose, t }: {
+  currentTitle: string
+  title: string
+  description?: string | undefined
+  onConfirm: (title: string) => Promise<void>
+  onClose: () => void
   t: SessionRenameDialogProps['t']
 }) {
-  const [draft, setDraft] = useState(request.currentTitle)
+  const [draft, setDraft] = useState(currentTitle)
   const [renaming, setRenaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // IME composition: Enter that commits a composition must not submit.
@@ -45,26 +54,27 @@ function RenameForm({ request, renameSession, onSettle, t }: {
   const blocked = renaming || trimmed === ''
   const close = useCallback((): void => {
     if (renaming) return
-    onSettle()
-  }, [onSettle, renaming])
+    onClose()
+  }, [onClose, renaming])
   const confirm = useCallback((): void => {
     if (blocked) return
     setRenaming(true)
     setError(null)
-    renameSession(request.sessionId, trimmed).then(() => {
+    onConfirm(trimmed).then(() => {
       setRenaming(false)
-      onSettle()
+      onClose()
     }).catch((reason: unknown) => {
       setRenaming(false)
       setError(reason instanceof Error ? reason.message : String(reason))
     })
-  }, [blocked, onSettle, renameSession, request.sessionId, trimmed])
+  }, [blocked, onClose, onConfirm, trimmed])
   return (
     <Modal
       open
       onClose={close}
       closeLabel={t('close')}
-      title={t('rename.session.title')}
+      title={title}
+      {...description === undefined ? {} : { description }}
       footer={(
         <>
           <Button variant="outline" disabled={renaming} onClick={close}>{t('cancel')}</Button>

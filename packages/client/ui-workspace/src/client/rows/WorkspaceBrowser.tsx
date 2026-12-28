@@ -9,11 +9,8 @@ import {
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
-  AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
-  IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
-  IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
-  IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
-  IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
+  AnimatedRows, HoverCardGroup, IconArchiveOutlineRegular, IconCloseFillRegular,
+  IconProjectAddOutlineRegular, IconQueueOutlineRegular, IconSearchOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SessionListState, SessionSearchArchived, SessionSearchFrame, SessionSearchItem,
@@ -26,12 +23,14 @@ import type { DirectoryFlowOwnerProps, WorkspaceBrowserProps } from '../contract
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
   currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, matchSessionMetadata, orderByRecency, owningGroupKey,
-  sessionSearchIndex,
-  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
+  sessionSearchIndex, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { ProjectRowItem, SessionNodeItem } from './Rows.tsx'
 import { SearchResultItem } from './SearchResultItem.tsx'
-import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
+import { ArchivedSessions } from './ArchivedSessions.tsx'
+import { ViewOptionsMenu } from './ViewOptionsMenu.tsx'
+import { groupChildrenByParent, workspaceParents } from './groupHierarchy.ts'
+import { FLAT_SESSION_ORDER_KEY } from '../stores.ts'
 import { WorkspacePickFlow, type WorkspacePickFlowHandle } from '../WorkspacePicker.tsx'
 import css from './WorkspaceBrowser.module.css'
 
@@ -124,73 +123,6 @@ function useNativeDragAcceptance(active: boolean): void {
       document.removeEventListener('drop', acceptDrop)
     }
   }, [active])
-}
-
-/** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
-  groupBy: SessionGroupBy
-  orderBy: SessionOrderBy
-  archivedFilter: ArchivedFilter
-  onGroupPick: (mode: SessionGroupBy) => void
-  onOrderPick: (mode: SessionOrderBy) => void
-  onArchivedFilterPick: (filter: ArchivedFilter) => void
-  t: WorkspaceBrowserProps['t']
-}) {
-  const [open, setOpen] = useState(false)
-  const closeOptions = useCallback((): void => { setOpen(false) }, [])
-  const selectOption = useCallback((id: string): void => {
-    if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
-    else if (id === 'manual' || id === 'updated') onOrderPick(id)
-    else if (id === 'hide-archived') onArchivedFilterPick('default')
-    else if (id === 'show-archived') onArchivedFilterPick('show')
-    else if (id === 'only-archived') onArchivedFilterPick('only')
-    setOpen(false)
-  }, [onArchivedFilterPick, onGroupPick, onOrderPick])
-  return (
-    <Menu
-      open={open}
-      onClose={closeOptions}
-      items={[
-        { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
-        { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
-        { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
-        { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
-        { type: 'separator' as const, id: 'order-by-separator' },
-        { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
-        { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
-        { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
-        { type: 'separator' as const, id: 'archived-filter-separator' },
-        { type: 'label' as const, id: 'filter-by', text: t('filterBy.label') },
-        { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
-        { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
-        { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
-      ]}
-      selectedIds={[
-        groupBy,
-        orderBy,
-        { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
-      ]}
-      onSelect={selectOption}
-      align="end"
-      dense
-      listClassName={css.viewOptionsMenu}
-      // Portal: the section header clips overflow, so an in-place list would
-      // be cut off at the header's bounds.
-      portal
-      anchor={(
-        <Tooltip label={t('viewOptions.label')} side="bottom" delayMs={500} portal>
-          <button
-            type="button"
-            className={clsx(css.iconButton, css.wide)}
-            aria-label={t('viewOptions.label')}
-            onClick={() => { setOpen(v => !v) }}
-          >
-            <IconSlidersTwoOutlineRegular />
-          </button>
-        </Tooltip>
-      )}
-    />
-  )
 }
 
 /** In-flight root-row drag: source identity plus the current insert marker. */
@@ -373,15 +305,7 @@ function SessionTree({
     if (current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
   }, [current, currentGroup, setGroupExpanded, groupExpansion])
-  const parents = useMemo(() => {
-    if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
-    const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
-    const paths = [...keysByPath.keys()]
-    return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
-      const path = owningParentFolder(workspace.path, paths)
-      return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
-    }))
-  }, [nestWorkspaces, workspaces])
+  const parents = useMemo(() => workspaceParents(workspaces, nestWorkspaces), [nestWorkspaces, workspaces])
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -468,20 +392,7 @@ function SessionTree({
       console.warn('workspace reorder rejected:', reason)
     })
   }
-  const childrenByParent = useMemo(() => {
-    const rendered = new Set(groups.map(group => group.key))
-    const children = new Map<string | undefined, GroupNode[]>()
-    for (const group of groups) {
-      // The archived-only view drops empty groups, so an ancestor may be
-      // absent; nest under the nearest rendered one.
-      let parent = parents.get(group.key)
-      while (parent !== undefined && !rendered.has(parent)) parent = parents.get(parent)
-      const siblings = children.get(parent)
-      if (siblings === undefined) children.set(parent, [group])
-      else siblings.push(group)
-    }
-    return children
-  }, [groups, parents])
+  const childrenByParent = useMemo(() => groupChildrenByParent(groups, parents), [groups, parents])
   const rootGroups = childrenByParent.get(undefined) ?? []
   const workspaceDropAtListStart = rootGroups[0]?.workspaceId !== undefined
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
@@ -966,6 +877,10 @@ export function WorkspaceBrowser({
   deleteWorkspace,
   insertWorkspaceBefore,
   unarchiveSession,
+  requestArchivedRename,
+  requestArchivedDelete,
+  forkSessions,
+  copySessionIds,
   createWorkspace,
   searchSessions,
   searchResultLimit,
@@ -1561,6 +1476,35 @@ export function WorkspaceBrowser({
               t={t}
             />
           ))}
+        {wide && normalizedQuery === '' && archivedFilter === 'default' && archivedSessionIds.length > 0 && (
+          <ArchivedSessions
+            list={list}
+            workspaces={orderedWorkspaces}
+            orderedFlatSessionIds={orderedFlatSessionIds}
+            orderedUngroupedSessionIds={orderedUngroupedSessionIds}
+            groupBy={groupBy}
+            orderBy={orderBy}
+            rowState={rowState}
+            setGroupBy={actions.setGroupBy}
+            setOrderBy={pickOrder}
+            useSessionStatus={useSessionStatus}
+            useSessionAccess={useSessionAccess}
+            useWorkspaceAccess={useWorkspaceAccess}
+            open={guardedOpen}
+            renderSlot={renderSlot}
+            renderFactorySlot={renderFactorySlot}
+            useContextMenuOpener={useContextMenuOpener}
+            useContextMenu={useContextMenu}
+            home={home}
+            unarchiveSession={unarchiveSession}
+            requestArchivedRename={requestArchivedRename}
+            requestArchivedDelete={requestArchivedDelete}
+            forkSessions={forkSessions}
+            copySessionIds={copySessionIds}
+            onSessionRenameRequest={requestSessionRename}
+            t={t}
+          />
+        )}
       </div>
 
       {workspaceActionRequest !== null && <WorkspaceDialogs key={`${workspaceActionRequest.action}/${workspaceActionRequest.workspaceId}`}

@@ -65,6 +65,119 @@
   min-width: 200px;
 }
 
+/* The dedicated archived section sits below the workspace list and owns its
+   group/order menu and selection toolbar. */
+.archivedSection {
+  flex: none;
+  margin-top: 12px;
+  padding-top: 8px;
+  padding-bottom: 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.archivedHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--workspace-toolbar-height);
+  padding-left: var(--dsh-sidebar-row-padding);
+  padding-right: 1px;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.archivedTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+
+.archivedList {
+  padding-bottom: 0;
+}
+
+.selectionToolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 var(--dsh-sidebar-row-padding);
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.selectionCount {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selectionActions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.selectionButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.selectionButton > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.selectionButton:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.selectionButton:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.selectionDanger:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (hover: hover) {
+  .selectionButton:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .selectionDanger:hover:not(:disabled) {
+    color: var(--dsw-alias-state-error-primary);
+  }
+}
+
+.selectionError {
+  padding: 0 var(--dsh-sidebar-row-padding) 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
 /* Section header: title, an inline search control, and the two trailing
    actions. Expanding search collapses the action cluster and takes its room. */
 .sectionHeader {

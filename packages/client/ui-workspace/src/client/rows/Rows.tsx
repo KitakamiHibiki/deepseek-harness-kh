@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, type MouseEvent } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  HoverCard, IconArchiveOutlineRegular, MarqueeText,
+  HoverCard, IconArchiveOutlineRegular, IconCheckOutlineRegular, MarqueeText,
   IconFolderCloseRegular, IconFolderOpenRegular,
   IconNewChatOutlineRegular, IconPinFillRegular,
   IconTriangleRightFillRegular, relativeTime, StateDot, Tooltip, useHoverMarquee, useRowDragPreview,
@@ -130,6 +130,8 @@ type ProjectRowItemProps = {
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
+  /** Render the header as a grouping control only: no menu, create button, or drag. */
+  readOnly?: boolean | undefined
   onToggle: () => void
   onCreate: (workspaceId: WorkspaceId) => void
   /** Present only for real Workspace rows in the grouped view. */
@@ -186,12 +188,12 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 }
 
 function ProjectRow({
-  group, containsCurrentDescendant = false, onToggle, drag: offeredDrag, home, newShortcut, t, actions,
+  group, containsCurrentDescendant = false, readOnly = false, onToggle, drag: offeredDrag, home, newShortcut, t, actions,
   renderFactorySlot, useContextMenuOpener, useContextMenu,
 }: Omit<ProjectRowItemProps, 'onCreate'> & { actions: ProjectRowActions }) {
   const { getTriggerProps } = useContextMenu()
-  const drag = actions.reorder ? offeredDrag : undefined
-  const create = actions.create
+  const drag = !readOnly && actions.reorder ? offeredDrag : undefined
+  const create = readOnly ? undefined : actions.create
   const row = group
   // The ungrouped bucket has no workspace title: its label is dictionary copy.
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
@@ -201,7 +203,7 @@ function ProjectRow({
   const menuOpener = useId()
   const menuOpen = useContextMenuOpener(opener => opener === menuOpener)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
-  const workspaceMenuTarget = row.workspaceId !== undefined && row.cwd !== undefined
+  const workspaceMenuTarget = !readOnly && row.workspaceId !== undefined && row.cwd !== undefined
     ? { workspaceId: row.workspaceId, path: row.cwd } : undefined
   const ownRow = (
     <div
@@ -442,7 +444,7 @@ export function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
  */
 export function SessionNodeItem({
   node, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuOpener,
-  useContextMenu, onReveal, drag, home, useSessionAccess, t,
+  useContextMenu, onReveal, drag, selection, home, useSessionAccess, t,
 }: {
   useContextMenu: WorkspaceBrowserProps['useContextMenu']
   renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
@@ -457,6 +459,11 @@ export function SessionNodeItem({
   onReveal?: ((node: SessionNode) => void) | undefined
   /** Present on reorderable-list rows so every row can remain a drop target. */
   drag?: RowDragProps | undefined
+  /** Archived-section selection: Ctrl/Meta toggles one row and Shift selects a visible range. */
+  selection?: {
+    readonly selected: boolean
+    readonly onSelect: (id: SessionNode['id'], event: MouseEvent<HTMLDivElement>) => void
+  } | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
   home?: string | undefined
   t: RowTranslate
@@ -470,6 +477,7 @@ export function SessionNodeItem({
   const row = node
   const title = displayTitle(node, t)
   const selected = node.id === currentId
+  const selectionSelected = selection?.selected === true
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
   const showStatus = primaryStatus.state !== 'idle'
@@ -516,15 +524,22 @@ export function SessionNodeItem({
       data-row-key={`session:${node.id}`}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
+        selectionSelected && css.choiceSelected,
         row.archived && css.archived,
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
       role="treeitem"
-      aria-selected={selected}
+      aria-selected={selected || selectionSelected}
       aria-description={row.archived ? t('toast.archivedNotOpenable') : undefined}
       tabIndex={0}
 
-      onClick={() => { onOpen(node.id) }}
+      onClick={(event) => {
+        if (selection !== undefined && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+          selection.onSelect(node.id, event)
+          return
+        }
+        onOpen(node.id)
+      }}
       {...getTriggerProps(row.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } }, { onKeyDown: (event) => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -571,6 +586,11 @@ export function SessionNodeItem({
         {!row.archived && !row.blank && (showStatus
           ? <SessionStatusDots statuses={statuses} />
           : renderSlot('sidebar.session.row.leading', { sessionId: node.id }))}
+        {selectionSelected && (
+          <span className={css.selectionMark}>
+            <IconCheckOutlineRegular size={12} />
+          </span>
+        )}
       </span>
       <MarqueeText
         ref={titleRef}

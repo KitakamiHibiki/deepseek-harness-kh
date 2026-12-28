@@ -24,7 +24,8 @@ import type { ArchiveToastEntryProps } from '../src/client/contract/toast.ts'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type {
-  RowToast, RowToastState, SessionArchiveConfirmInjected, SessionArchiveConfirmRequest,
+  ArchivedBatchDeleteInjected, ArchivedBatchDeleteRequest, ArchivedBatchRenameInjected,
+  ArchivedBatchRenameRequest, RowToast, RowToastState, SessionArchiveConfirmInjected, SessionArchiveConfirmRequest,
   SessionDeleteConfirmInjected, SessionDeleteConfirmRequest, SessionRenameDialogInjected, SessionRenameTarget,
 } from '../src/client/contract/slots.ts'
 import {
@@ -33,6 +34,7 @@ import {
 import { PinSessionRowButton } from '../src/client/session-actions/PinSession.tsx'
 import { SessionRenameDialog } from '../src/client/session-actions/RenameSession.tsx'
 import { SessionDeleteConfirmDialog } from '../src/client/session-actions/DeleteSession.tsx'
+import { ArchivedBatchDeleteDialog, ArchivedBatchRenameDialog } from '../src/client/session-actions/ArchivedBulkDialogs.tsx'
 import { RowActionToast } from '../src/client/session-actions/RowActionToast.tsx'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -480,6 +482,104 @@ describe('SessionDeleteConfirmDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('plain failure') })
     expect(settleSessionDelete).not.toHaveBeenCalled()
+  })
+})
+
+describe('ArchivedBatchRenameDialog', () => {
+  /** The dialog over a test-owned request source; settling clears the request the way apply does. */
+  function renameDialog(renameSessions: ArchivedBatchRenameInjected['renameSessions']) {
+    const request = createSnapshotStore<ArchivedBatchRenameRequest | null>(null)
+    const settleArchivedRename = vi.fn(() => { request.set(null) })
+    render(
+      <ArchivedBatchRenameDialog
+        {...overlay}
+        useArchivedRenameRequest={bindSnapshotSelector(request)}
+        settleArchivedRename={settleArchivedRename}
+        renameSessions={renameSessions}
+      />,
+    )
+    const ask = (sessionIds: readonly string[], currentTitle: string): void => {
+      act(() => { request.set({ sessionIds: sessionIds.map(sid), currentTitle }) })
+    }
+    return { settleArchivedRename, ask }
+  }
+
+  it('renames every selected Session with one trimmed title', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const renameSessions = vi.fn(() => pending.promise)
+    const { settleArchivedRename, ask } = renameDialog(renameSessions)
+    ask(['one', 'two'], '')
+    expect(screen.getByRole('dialog', { name: '批量重命名会话' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('会话名称').value).toBe('')
+    fireEvent.change(screen.getByLabelText('会话名称'), { target: { value: '  New title  ' } })
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    expect(renameSessions).toHaveBeenCalledWith([sid('one'), sid('two')], 'New title')
+    expect(settleArchivedRename).not.toHaveBeenCalled()
+    await act(async () => { pending.resolve(undefined) })
+    expect(settleArchivedRename).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the dialog open and shows a failed batch rename', async () => {
+    const renameSessions = vi.fn<ArchivedBatchRenameInjected['renameSessions']>()
+      .mockRejectedValueOnce(new Error('rename exploded'))
+    const { settleArchivedRename, ask } = renameDialog(renameSessions)
+    ask(['one', 'two'], '')
+    fireEvent.change(screen.getByLabelText('会话名称'), { target: { value: 'New title' } })
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('rename exploded') })
+    expect(settleArchivedRename).not.toHaveBeenCalled()
+  })
+})
+
+describe('ArchivedBatchDeleteDialog', () => {
+  /** The dialog over a test-owned request source; settling clears the request the way apply does. */
+  function deleteDialog(deleteSessions: ArchivedBatchDeleteInjected['deleteSessions']) {
+    const request = createSnapshotStore<ArchivedBatchDeleteRequest | null>(null)
+    const settleArchivedDelete = vi.fn(() => { request.set(null) })
+    render(
+      <ArchivedBatchDeleteDialog
+        {...overlay}
+        useArchivedDeleteRequest={bindSnapshotSelector(request)}
+        settleArchivedDelete={settleArchivedDelete}
+        deleteSessions={deleteSessions}
+      />,
+    )
+    const ask = (): void => {
+      act(() => {
+        request.set({
+          sessions: [
+            { sessionId: sid('one'), displayTitle: 'First' },
+            { sessionId: sid('two'), displayTitle: 'Second' },
+          ],
+        })
+      })
+    }
+    return { settleArchivedDelete, ask }
+  }
+
+  it('deletes every selected archived Session on confirm', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const deleteSessions = vi.fn(() => pending.promise)
+    const { settleArchivedDelete, ask } = deleteDialog(deleteSessions)
+    ask()
+    expect(screen.getByRole('dialog', { name: '永久删除所选会话？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(deleteSessions).toHaveBeenCalledWith([sid('one'), sid('two')])
+    expect(screen.getByRole('status').textContent).toBe('正在删除会话…')
+    await act(async () => { pending.resolve(undefined) })
+    expect(settleArchivedDelete).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the dialog open and shows a failed batch deletion', async () => {
+    const deleteSessions = vi.fn<ArchivedBatchDeleteInjected['deleteSessions']>()
+      .mockRejectedValueOnce(new Error('delete exploded'))
+    const { settleArchivedDelete, ask } = deleteDialog(deleteSessions)
+    ask()
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('delete exploded') })
+    expect(settleArchivedDelete).not.toHaveBeenCalled()
   })
 })
 
