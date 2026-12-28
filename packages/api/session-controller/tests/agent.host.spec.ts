@@ -289,4 +289,25 @@ describe('ApiSession Agent release', () => {
     })).rejects.toThrow()
     expect(disposeSecond).toHaveBeenCalledOnce()
   })
+
+  it('waits for an in-flight resume and releases every handle retained for the Session', async () => {
+    const { ctx, agents } = await harness()
+    const meta = header('release-pending')
+    const first = unpublishedAgent(ctx, meta)
+    const second = unpublishedAgent(ctx, meta)
+    const firstDispose = vi.fn(async () => {})
+    const secondDispose = vi.fn(async () => {})
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof ctx.agents.resume>>>()
+    vi.spyOn(ctx.agents, 'resume').mockReturnValueOnce(pending.promise)
+    const resolving = agents.resolveObservedAgent(observationOf(meta))
+    agents.ownHandle(meta.id, { agent: second, dispose: secondDispose })
+
+    const releasing = agents.releaseSessions([meta.id])
+    pending.resolve({ agent: first, dispose: firstDispose })
+    await resolving
+    await releasing
+
+    expect(firstDispose).toHaveBeenCalledOnce()
+    expect(secondDispose).toHaveBeenCalledOnce()
+  })
 })

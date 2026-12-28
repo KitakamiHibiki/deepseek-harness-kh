@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   acknowledgeReloadConnectionLoss, launchWebScaffold, seedSession, watchConsole, type WebScaffold,
@@ -116,5 +116,48 @@ describe('web e2e: archived Sessions can be permanently deleted from the sidebar
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
     await expect.poll(() => sessionRow.count(), { timeout: 15_000 }).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+})
+
+describe('web e2e: archived Session deletion releases live handles', () => {
+  it('deletes a Session whose Agent was resumed while reusing a stored blank', async () => {
+    const scaffold = await launchWebScaffold({})
+    try {
+      const id = brandString<SessionId>('session-delete-resumed')
+      const handle = await scaffold.ctx.sessionPersistence.create({
+        version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(),
+        cwd: scaffold.workspaceCwd, isSeeded: false, delegationDepth: 0,
+      })
+      await handle.close()
+      const created = await scaffold.ctx.sessionController.create({ sessionId: id, cwd: scaffold.workspaceCwd })
+      expect(created.sessionId).toBe(id)
+      expect(scaffold.ctx.agents.get(id)).toBeDefined()
+
+      await scaffold.ctx.workspaceController.archiveSession({ sessionId: id })
+      await expect(scaffold.ctx.workspaceController.deleteSession({ sessionId: id }))
+        .resolves.toEqual({ deletedSessionIds: [id] })
+      expect(scaffold.ctx.agents.get(id)).toBeUndefined()
+      expect(await scaffold.ctx.sessionPersistence.stat(id)).toBeUndefined()
+    } finally {
+      await scaffold.close()
+    }
+  }, 120_000)
+
+  it('deletes a forked Session while its live Agent still owns the writer', async () => {
+    const scaffold = await launchWebScaffold({})
+    try {
+      const sourceId = brandString<SessionId>('session-delete-fork-source')
+      await seedSession(scaffold, await readFile(SEED, 'utf8'), sourceId)
+      const forked = await scaffold.ctx.sessionController.fork({ sessionId: sourceId })
+      expect(scaffold.ctx.agents.get(forked.sessionId)).toBeDefined()
+
+      await scaffold.ctx.workspaceController.archiveSession({ sessionId: forked.sessionId })
+      await expect(scaffold.ctx.workspaceController.deleteSession({ sessionId: forked.sessionId }))
+        .resolves.toEqual({ deletedSessionIds: [forked.sessionId] })
+      expect(scaffold.ctx.agents.get(forked.sessionId)).toBeUndefined()
+      expect(await scaffold.ctx.sessionPersistence.stat(forked.sessionId)).toBeUndefined()
+    } finally {
+      await scaffold.close()
+    }
   }, 120_000)
 })

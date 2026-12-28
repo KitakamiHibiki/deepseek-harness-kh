@@ -185,6 +185,27 @@ describe('Session creation failures', () => {
     await ctx.fiber.dispose()
   })
 
+  it('releases the handle resumed while reusing a named blank Session', async () => {
+    const ctx = await baseContext()
+    const id = brandString<SessionId>('reuse-blank')
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [], archivedSessionIds: [] } as never)
+    const session = await createServiceBackedSession(ctx, id, { cwd: '/workspace' })
+    const dispose = vi.fn(async () => {})
+    const resume = vi.spyOn(ctx.agents, 'resume').mockResolvedValue({
+      agent: { id, session, status: 'idle', ctx } as Agent,
+      dispose,
+    })
+    const agents = controllerAgents(ctx)
+    agents.initialize()
+    const controller = new SessionCommandController(ctx, agents, '/workspace')
+
+    await expect(controller.create({ sessionId: id, cwd: '/workspace' })).resolves.toEqual({ sessionId: id })
+    expect(resume).toHaveBeenCalledOnce()
+    await ctx.parallel('workspace/session-stop', { sessionIds: [id], reason: 'delete' })
+    expect(dispose).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
+
 })
 
 async function completedSession(
@@ -382,6 +403,30 @@ describe('Session fork failures', () => {
     const forked = await controller.fork({ sessionId: source.id })
     expect(forked.sessionId).toMatch(/^session-/)
     expect(headers).toMatchObject([{ id: forked.sessionId, agentPreset: 'minimal' }])
+    await ctx.fiber.dispose()
+  })
+
+  it('releases the fork handle when the child Session is permanently deleted', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    const source = await completedSession(ctx, 'release-fork-source', '/workspace')
+    const dispose = vi.fn(async () => {})
+    ctx.agents.setFactory({
+      async start(ownerCtx, request) {
+        if (request.kind !== 'data') throw new Error('expected a forked Session')
+        const { data } = request
+        await data.close()
+        const agent = { id: data.header.id, status: 'idle', ctx: ownerCtx } as Agent
+        return { agent, dispose }
+      },
+    })
+    const agents = controllerAgents(ctx)
+    agents.initialize()
+    const controller = new SessionCommandController(ctx, agents, '/workspace')
+
+    const forked = await controller.fork({ sessionId: source.id })
+    await ctx.parallel('workspace/session-stop', { sessionIds: [forked.sessionId], reason: 'delete' })
+    expect(dispose).toHaveBeenCalledOnce()
     await ctx.fiber.dispose()
   })
 })
