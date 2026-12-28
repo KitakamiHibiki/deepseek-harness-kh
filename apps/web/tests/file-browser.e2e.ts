@@ -611,9 +611,13 @@ it('searches the whole workspace, respects .gitignore on request, saves exclusio
   await expect.poll(() => searchToggle.getAttribute('aria-expanded')).toBe('true')
   await expect.poll(() => field.evaluate(node => node === document.activeElement)).toBe(true)
 
-  // The eye starts closed: the tree leaves out entries whose name starts with `.`.
-  expect(await eye.getAttribute('aria-pressed')).toBe('false')
-  expect(await row('.hidden-widget.txt').count()).toBe(0)
+  // The eye starts open: dotfiles are listed by default. Close it so the
+  // search below exercises hidden-entry exclusion.
+  expect(await eye.getAttribute('aria-pressed')).toBe('true')
+  await row('.hidden-widget.txt').waitFor()
+  await eye.click()
+  await expect.poll(() => eye.getAttribute('aria-pressed')).toBe('false')
+  await expect.poll(() => row('.hidden-widget.txt').count()).toBe(0)
 
   // The search walks the whole workspace: a file three directories deep under one the tree never opened matches by name,
   // ignoring case, with the match highlighted; the hidden file and the one `.gitignore` ignores are left out.
@@ -709,10 +713,10 @@ it('searches the whole workspace, respects .gitignore on request, saves exclusio
   expect(await restore.count()).toBe(0)
   await page.keyboard.press('Escape')
   await expect.poll(() => settings.count()).toBe(0)
-  // Back to the defaults, the workspace's stored entry goes.
+  // Back to the default rules, the workspace's stored entry no longer carries the rule.
   expect(await stored()).not.toContain('"vendor"')
 
-  // The open eye shows hidden entries in the tree.
+  // The eye reopens to show hidden entries in the tree.
   await eye.click()
   await expect.poll(() => eye.getAttribute('aria-pressed')).toBe('true')
   await row('.hidden-widget.txt').waitFor()

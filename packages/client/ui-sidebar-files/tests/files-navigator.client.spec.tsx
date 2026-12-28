@@ -101,6 +101,7 @@ describe('FileNavigator beside a preview', () => {
 
   it('never draws the hidden folder only the files page could name', async () => {
     const h = mountNavigator(A)
+    act(() => { h.book.update(ROOT, { showHidden: false }) })
     h.placement.params = { path: `${ROOT}/.agents` }
     h.rerender()
     act(() => { fireEvent.click(h.view.getByRole('button', { name: zh['navigator.show'] })) })

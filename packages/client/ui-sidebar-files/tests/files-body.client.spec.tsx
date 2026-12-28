@@ -186,6 +186,7 @@ describe('FilesBody', () => {
 
   it('draws a hidden folder a link opens while hidden entries stay hidden', async () => {
     const h = mountBody(ROOT, { params: { path: `${ROOT}/.agents` } })
+    act(() => { h.book.update(ROOT, { showHidden: false }) })
     await act(() => h.script.watches.ready(ROOT))
     await act(() => h.script.settle({ ok: true, value: WITH_HIDDEN }))
     await act(() => h.script.watches.ready(`${ROOT}/.agents`))
@@ -483,7 +484,7 @@ describe('FilesBody', () => {
     expect(h.view.queryByRole('dialog')).toBeNull()
   })
 
-  it('lists the root on mount, heads it with its path split at the last segment, and draws directories first with dotfiles shown once the reader asks', async () => {
+  it('lists the root on mount, heads it with its path split at the last segment, and shows dotfiles by default until the reader hides them', async () => {
     const { view, script } = mountBody()
     expect(script.list).not.toHaveBeenCalled()
     await act(() => script.watches.ready(ROOT))
@@ -494,13 +495,16 @@ describe('FilesBody', () => {
     const path = view.container.querySelector('[data-files-path]')
     expect(path?.getAttribute('title')).toBe(ROOT)
     expect([...path?.firstElementChild?.children ?? []].map(span => span.textContent)).toEqual(['/work/', 'app'])
-    expect(names(view.container)).toEqual([`${ROOT}/src`, `${ROOT}/pipe`, `${ROOT}/README.md`])
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: zh['search.placeholder'] })) })
-    act(() => { fireEvent.click(view.getByRole('button', { name: zh['search.showHidden'] })) })
     expect(names(view.container)).toEqual([`${ROOT}/src`, `${ROOT}/.env`, `${ROOT}/pipe`, `${ROOT}/README.md`])
     const envIcon = view.container.querySelector(`[data-files-path="${ROOT}/.env"] svg`)?.innerHTML
     const readmeIcon = view.container.querySelector(`[data-files-path="${ROOT}/README.md"] svg`)?.innerHTML
     expect(envIcon).not.toBe(readmeIcon)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: zh['search.placeholder'] })) })
+    act(() => { fireEvent.click(view.getByRole('button', { name: zh['search.showHidden'] })) })
+    expect(names(view.container)).toEqual([`${ROOT}/src`, `${ROOT}/pipe`, `${ROOT}/README.md`])
+    expect(view.container.querySelector(`[data-files-path="${ROOT}/.env"]`)).toBeNull()
+    act(() => { fireEvent.click(view.getByRole('button', { name: zh['search.showHidden'] })) })
+    expect(names(view.container)).toEqual([`${ROOT}/src`, `${ROOT}/.env`, `${ROOT}/pipe`, `${ROOT}/README.md`])
   })
 
   it('heads a separator-only root by the root itself, since it has no final segment', async () => {
@@ -509,7 +513,7 @@ describe('FilesBody', () => {
     await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
     const path = view.container.querySelector('[data-files-path]')
     expect([...path?.firstElementChild?.children ?? []].map(span => span.textContent)).toEqual(['/'])
-    expect(names(view.container)).toEqual(['/src', '/pipe', '/README.md'])
+    expect(names(view.container)).toEqual(['/src', '/.env', '/pipe', '/README.md'])
   })
 
   it('marks the root path clipped while its text is wider than its box, re-reading on resize', async () => {
