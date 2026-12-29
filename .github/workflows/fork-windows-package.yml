@@ -42,7 +42,8 @@ jobs:
           }
           $base = "${{ github.api_url }}/repos/${{ github.repository }}"
           $workflowRef = "${{ github.workflow_ref }}"
-          $ours = $workflowRef.Substring($workflowRef.IndexOf('/.github/') + 1)
+          $workflowPath = $workflowRef.Split('@')[0]
+          $ours = $workflowPath.Substring($workflowPath.IndexOf('/.github/') + 1)
           Write-Host "keeping workflow: $ours"
 
           $workflows = @()
