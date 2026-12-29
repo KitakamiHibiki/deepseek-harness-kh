@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-workspace-git",
   "description": "Host Git capability for a Workspace: bounded repository status, commit history, diffs, branch switching, index and commit changes, and fetch, pull, and push operations over the workspaceGit Remote",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.1-alpha.1",
   "publishConfig": {
     "access": "public"
   },

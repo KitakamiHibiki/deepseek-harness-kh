@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-git",
   "description": "Current-Workspace Git page: branch status, commit history, working changes, diffs, and explicit Git operations from the sidebar",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.1-alpha.1",
   "publishConfig": {
     "access": "public"
   },
