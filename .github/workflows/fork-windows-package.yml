@@ -157,6 +157,10 @@ jobs:
 
       - name: Build Windows installer
         shell: pwsh
+        env:
+          # VS 2026 (MSVC 14.52) rejects the deprecated <experimental/coroutine>
+          # header used by the bundled app-cast SDK unless the warning is silenced.
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         run: |
           Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
           pnpm run package:desktop:win:x64:unsigned
