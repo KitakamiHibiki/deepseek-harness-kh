@@ -1,0 +1,193 @@
+name: Fork Windows package
+
+# Fork-owned pipeline for KitakamiHibiki/deepseek-harness-kh.
+# Every push to master builds an unsigned NSIS installer and a portable zip,
+# and uploads both together with their SHA256 checksums.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: fork-windows-package-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  housekeeping:
+    name: Keep only the fork workflow enabled
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Upstream merges can add new official workflow files. Disable anything
+      # that is not this workflow and cancel runs it left behind, so the fork
+      # never queues official CI on runners or secrets it does not own.
+      - name: Disable other workflows and cancel their runs
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'User-Agent' = 'fork-actions-housekeeping'
+          }
+          $base = "${{ github.api_url }}/repos/${{ github.repository }}"
+          $workflowRef = "${{ github.workflow_ref }}"
+          $ours = $workflowRef.Substring($workflowRef.IndexOf('/.github/') + 1)
+          Write-Host "keeping workflow: $ours"
+
+          $workflows = @()
+          for ($page = 1; ; $page++) {
+            $response = Invoke-RestMethod -Uri "$base/actions/workflows?per_page=100&page=$page" -Headers $headers
+            $workflows += $response.workflows
+            if ($workflows.Count -ge $response.total_count -or $response.workflows.Count -eq 0) { break }
+          }
+          foreach ($workflow in $workflows) {
+            if ($workflow.path -eq $ours) { continue }
+            if ($workflow.state -eq 'disabled_manually') { continue }
+            if ($workflow.state -eq 'active') {
+              Invoke-RestMethod -Method Put -Uri "$base/actions/workflows/$($workflow.id)/disable" -Headers $headers | Out-Null
+              Write-Host "disabled: $($workflow.path)"
+            }
+          }
+
+          $runs = @()
+          for ($page = 1; ; $page++) {
+            $response = Invoke-RestMethod -Uri "$base/actions/runs?per_page=100&page=$page" -Headers $headers
+            $runs += $response.workflow_runs
+            if ($runs.Count -ge $response.total_count -or $response.workflow_runs.Count -eq 0) { break }
+          }
+          foreach ($run in $runs) {
+            if ($run.id -eq ${{ github.run_id }}) { continue }
+            if ($run.status -in @('queued', 'in_progress', 'waiting', 'requested', 'pending')) {
+              try {
+                Invoke-RestMethod -Method Post -Uri "$base/actions/runs/$($run.id)/cancel" -Headers $headers | Out-Null
+                Write-Host "canceled: $($run.name) #$($run.run_number)"
+              } catch {
+                Write-Warning "cancel failed for $($run.name) #$($run.run_number): $($_.Exception.Message)"
+              }
+            }
+          }
+
+  package:
+    name: Windows installer + portable
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5.0.0
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          cache: pnpm
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.11'
+
+      # The Windows runner image ships several GB of SDKs this build never
+      # touches (Android, Java, browsers). Reclaim that space before building.
+      - name: Free disk space
+        shell: pwsh
+        run: |
+          Get-PSDrive C | Format-Table Name, Used, Free -AutoSize
+          foreach ($path in @(
+            'C:\Program Files (x86)\Android',
+            'C:\Program Files\Android',
+            'C:\Android',
+            "$env:USERPROFILE\.android",
+            "$env:USERPROFILE\.gradle",
+            "$env:USERPROFILE\.m2",
+            'C:\Program Files\Eclipse Adoptium',
+            'C:\Program Files\Java',
+            'C:\hostedtoolcache\windows\Java',
+            'C:\hostedtoolcache\windows\Ruby',
+            'C:\hostedtoolcache\windows\PyPy',
+            'C:\Program Files\Google\Chrome',
+            'C:\Program Files (x86)\Microsoft\Edge',
+            'C:\Program Files\Microsoft\Edge'
+          )) {
+            if (Test-Path -LiteralPath $path) {
+              Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+              Write-Host "removed: $path"
+            }
+          }
+          Get-PSDrive C | Format-Table Name, Used, Free -AutoSize
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          node --version
+          pnpm --version
+          dotnet --version
+          pwsh --version
+          python --version
+          tar --version | Select-Object -First 1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          pnpm run package:desktop:win:x64:unsigned
+
+      - name: Create portable package and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw -Encoding UTF8 'apps/desktop/package.json' | ConvertFrom-Json).version
+          $root = 'apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
+          $unpacked = Join-Path $root 'win-unpacked'
+          $installer = Join-Path $root "deepseek-harness-$version-win-x64-unsigned.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "installer missing: $installer" }
+          if (-not (Test-Path -LiteralPath $unpacked -PathType Container)) { throw "unpacked app missing: $unpacked" }
+          $portable = Join-Path $root "deepseek-harness-$version-win-x64-unsigned-portable.zip"
+          Remove-Item -LiteralPath $portable -ErrorAction SilentlyContinue
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (Test-Path -LiteralPath $sevenZip) {
+            & $sevenZip a -tzip -mx=5 $portable "$unpacked\*"
+            if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE" }
+          } else {
+            Compress-Archive -Path "$unpacked\*" -DestinationPath $portable -CompressionLevel Optimal
+          }
+          if (-not (Test-Path -LiteralPath $portable -PathType Leaf)) { throw "portable zip missing: $portable" }
+          $checksums = Join-Path $root 'SHA256SUMS.txt'
+          @($installer, $portable) | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "{0}  {1}" -f $hash, (Split-Path -Leaf $_)
+          } | Set-Content -LiteralPath $checksums -Encoding ascii
+          "## Windows package $version" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          Get-Content -LiteralPath $checksums | ForEach-Object { "- ``$_``" } | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          Get-ChildItem -LiteralPath $root -File |
+            Where-Object { $_.Name -like "deepseek-harness-$version-win-x64-unsigned*" -or $_.Name -eq 'SHA256SUMS.txt' } |
+            Format-Table Name, Length -AutoSize
+
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: deepseek-harness-windows-${{ github.run_number }}
+          path: |
+            apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/deepseek-harness-*-win-x64-unsigned.exe
+            apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/deepseek-harness-*-win-x64-unsigned-portable.zip
+            apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
