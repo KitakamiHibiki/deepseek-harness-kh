@@ -22,6 +22,12 @@ export type SessionOrderBy = 'manual' | 'updated'
 type WorkspaceViewState = {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
+  /** Grouping mode of the dedicated Archived section, independent of the workspace list. */
+  archivedGroupBy?: SessionGroupBy
+  /** Ordering mode of the dedicated Archived section, independent of the workspace list. */
+  archivedOrderBy?: SessionOrderBy
+  /** Saved manual order per Archived section group. */
+  archivedSessionOrderByAccount?: Record<string, string[]>
   /** Explicit group expansion keyed by Workspace identity, including descendants in tree mode. */
   groupExpansion: Record<string, boolean>
   /** Saved manual order per Workspace group plus the browser-local flat-list account. */
@@ -43,6 +49,12 @@ type SessionOrderSource = {
 type WorkspaceViewActions = {
   setGroupBy: (draft: WorkspaceViewState, mode: SessionGroupBy) => void
   setOrderBy: (
+    draft: WorkspaceViewState,
+    mode: SessionOrderBy,
+    initialOrders: Readonly<Record<string, readonly string[]>>,
+  ) => void
+  setArchivedGroupBy: (draft: WorkspaceViewState, mode: SessionGroupBy) => void
+  setArchivedOrderBy: (
     draft: WorkspaceViewState,
     mode: SessionOrderBy,
     initialOrders: Readonly<Record<string, readonly string[]>>,
@@ -96,6 +108,9 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
     init: (): WorkspaceViewState => ({
       groupBy: 'workspace',
       orderBy: 'updated',
+      archivedGroupBy: 'workspace',
+      archivedOrderBy: 'updated',
+      archivedSessionOrderByAccount: {},
       groupExpansion: {},
       sessionOrderByAccount: {},
       archivedFilter: 'default',
@@ -108,6 +123,12 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
         d.sessionOrderByAccount = mode === 'manual' ? copySessionOrders(initialOrders) : {}
         d.orderBy = mode
       },
+      setArchivedGroupBy: (d, mode: SessionGroupBy) => { d.archivedGroupBy = mode },
+      setArchivedOrderBy: (d, mode: SessionOrderBy, initialOrders) => {
+        if (mode === (d.archivedOrderBy ?? 'updated')) return
+        d.archivedSessionOrderByAccount = mode === 'manual' ? copySessionOrders(initialOrders) : {}
+        d.archivedOrderBy = mode
+      },
       setGroupExpanded: (d, key: string, expanded: boolean) => { d.groupExpansion[key] = expanded },
       retainAccountKeys: (d, workspaceKeys: readonly string[]) => {
         const retained = new Set(workspaceKeys)
@@ -116,6 +137,9 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
         )
         d.sessionOrderByAccount = Object.fromEntries(
           Object.entries(d.sessionOrderByAccount).filter(([key]) => retained.has(key)),
+        )
+        d.archivedSessionOrderByAccount = Object.fromEntries(
+          Object.entries(d.archivedSessionOrderByAccount ?? {}).filter(([key]) => retained.has(key)),
         )
         delete (d as WorkspaceViewState & { sessionUpdatedAtByAccount?: unknown }).sessionUpdatedAtByAccount
       },

@@ -78,6 +78,22 @@ describe('web e2e: archived selection sections', () => {
     await expect.poll(() => archived.count(), { timeout: 15_000 }).toBe(1)
     await expect.poll(() => rowIn(archived, TITLES[2]!).count(), { timeout: 15_000 }).toBe(1)
 
+    const workspaceTree = page.getByRole('tree', { name: 'Sessions' })
+    const hasGroups = async (tree: Locator): Promise<boolean> =>
+      (await tree.locator('[role="treeitem"][aria-expanded="true"]').count()) > 0
+    await expect.poll(() => hasGroups(archived)).toBe(true)
+    await page.getByRole('button', { name: 'View options', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'In one list', exact: true }).click()
+    await expect.poll(() => hasGroups(workspaceTree)).toBe(false)
+    await expect.poll(() => hasGroups(archived)).toBe(true)
+    await page.getByRole('button', { name: 'Archived view options', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'In one list', exact: true }).click()
+    await expect.poll(() => hasGroups(archived)).toBe(false)
+    await page.getByRole('button', { name: 'View options', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'WorkSpace', exact: true }).click()
+    await expect.poll(() => hasGroups(workspaceTree)).toBe(true)
+    await expect.poll(() => hasGroups(archived)).toBe(false)
+
     await rowIn(archived, TITLES[0]!).click({ modifiers: ['Control'] })
     expect(await rowIn(archived, TITLES[0]!).getAttribute('aria-selected')).toBe('true')
     await expect.poll(() => page.getByText('1 selected', { exact: true }).count(), { timeout: 10_000 }).toBe(1)

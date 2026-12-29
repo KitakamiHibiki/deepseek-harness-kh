@@ -1071,6 +1071,47 @@ describe('createWorkspaceViewStore', () => {
     })
   })
 
+  it('keeps the Archived section grouping and ordering state independent from the workspace view', () => {
+    const store = createWorkspaceViewStore().create()
+    expect(store.getSnapshot()).toMatchObject({
+      groupBy: 'workspace',
+      orderBy: 'updated',
+      archivedGroupBy: 'workspace',
+      archivedOrderBy: 'updated',
+      archivedSessionOrderByAccount: {},
+    })
+    store.actions.setGroupBy('flat')
+    store.actions.setOrderBy('manual', { alpha: ['one', 'two'] })
+    store.actions.setArchivedGroupBy('workspace-tree')
+    expect(store.getSnapshot()).toMatchObject({
+      groupBy: 'flat',
+      archivedGroupBy: 'workspace-tree',
+      orderBy: 'manual',
+      archivedOrderBy: 'updated',
+    })
+
+    store.actions.setArchivedOrderBy('manual', { alpha: ['two', 'one'] })
+    expect(store.getSnapshot()).toMatchObject({
+      orderBy: 'manual',
+      sessionOrderByAccount: { alpha: ['one', 'two'] },
+      archivedOrderBy: 'manual',
+      archivedSessionOrderByAccount: { alpha: ['two', 'one'] },
+    })
+
+    store.actions.setOrderBy('updated', {})
+    expect(store.getSnapshot()).toMatchObject({
+      orderBy: 'updated',
+      sessionOrderByAccount: {},
+      archivedOrderBy: 'manual',
+      archivedSessionOrderByAccount: { alpha: ['two', 'one'] },
+    })
+    store.actions.setArchivedOrderBy('updated', {})
+    expect(store.getSnapshot()).toMatchObject({
+      archivedOrderBy: 'updated',
+      archivedSessionOrderByAccount: {},
+    })
+  })
+
   it('ignores reconciliation writes outside Manual', () => {
     const store = createWorkspaceViewStore().create()
     store.actions.syncSessionOrders({ alpha: ['one'] })
@@ -1158,12 +1199,14 @@ describe('createWorkspaceViewStore', () => {
     store.actions.setGroupExpanded('deleted', true)
     store.actions.setSessionOrder('alpha', ['alpha-session'], {})
     store.actions.setSessionOrder('deleted', ['deleted-session'], {})
+    store.actions.setArchivedOrderBy('manual', { alpha: ['archived-alpha'], deleted: ['archived-deleted'] })
 
     store.actions.retainAccountKeys(['', 'alpha'])
 
     const snapshot = store.getSnapshot()
     expect(snapshot.groupExpansion).toEqual({ '': true, alpha: true })
     expect(snapshot.sessionOrderByAccount).toEqual({ alpha: ['alpha-session'] })
+    expect(snapshot.archivedSessionOrderByAccount).toEqual({ alpha: ['archived-alpha'] })
   })
 })
 

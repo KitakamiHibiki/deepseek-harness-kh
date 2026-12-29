@@ -1285,7 +1285,7 @@ describe('WorkspaceBrowser', () => {
     expect(within(screen.getByRole('tree', { name: '已归档' })).getByText('gone-s')).toBeTruthy()
   })
 
-  it('offers the workspace grouping and ordering choices in the archived section without its filter', () => {
+  it('keeps the archived section grouping choices independent of the workspace list', () => {
     const b = mount({
       useSessions: hook(sessionState([summary('kept', 2), summary('stored', 1)])),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept', 'stored'])], [sid('stored')])),
@@ -1295,6 +1295,12 @@ describe('WorkspaceBrowser', () => {
     expect(within(archived()).getByText('stored')).toBeTruthy()
     expect(within(screen.getByRole('tree', { name: '会话' })).queryByText('stored')).toBeNull()
 
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
+    expect(b.store.getSnapshot().groupBy).toBe('flat')
+    expect(b.store.getSnapshot().archivedGroupBy).toBe('workspace')
+    expect(within(archived()).getByText('alpha')).toBeTruthy()
+
     fireEvent.click(screen.getByRole('button', { name: '已归档视图选项' }))
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       '按工作区', '按工作区树', '单列表', '手动排序', '最近更新',
@@ -1302,8 +1308,64 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByRole('menuitem', { name: '隐藏已归档' })).toBeNull()
     fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
     expect(b.store.getSnapshot().groupBy).toBe('flat')
+    expect(b.store.getSnapshot().archivedGroupBy).toBe('flat')
     expect(within(archived()).queryByText('alpha')).toBeNull()
     expect(within(archived()).getByText('stored')).toBeTruthy()
+
+    // Returning the workspace list to grouped mode leaves the archived flat list in place.
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '按工作区' }))
+    expect(b.store.getSnapshot().groupBy).toBe('workspace')
+    expect(b.store.getSnapshot().archivedGroupBy).toBe('flat')
+    expect(within(archived()).queryByText('alpha')).toBeNull()
+  })
+
+  it('keeps the archived section order choices and manual positions independent of the workspace list', () => {
+    const archivedOrder = () => within(screen.getByRole('tree', { name: '已归档' })).getAllByRole('treeitem')
+      .filter(row => row.getAttribute('aria-expanded') === null)
+      .map(row => row.querySelector('[class*="title"]')?.textContent)
+    const b = mount({
+      useSessions: hook(sessionState([
+        summary('kept', 2), summary('stored-old', 1), summary('stored-new', 3),
+      ])),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['kept', 'stored-old', 'stored-new'])],
+        [sid('stored-old'), sid('stored-new')],
+      )),
+    })
+    const pick = (trigger: string, item: string): void => {
+      fireEvent.click(screen.getByRole('button', { name: trigger }))
+      fireEvent.click(screen.getByRole('menuitem', { name: item }))
+    }
+    // Workspace starts Manual while the archived section starts on its own Last updated mode.
+    expect(b.store.getSnapshot()).toMatchObject({ orderBy: 'manual', archivedOrderBy: 'updated' })
+    expect(archivedOrder()).toEqual(['stored-new', 'stored-old'])
+
+    pick('视图选项', '最近更新')
+    pick('已归档视图选项', '手动排序')
+    expect(b.store.getSnapshot()).toMatchObject({
+      orderBy: 'updated',
+      sessionOrderByAccount: {},
+      archivedOrderBy: 'manual',
+      archivedSessionOrderByAccount: {
+        alpha: ['kept', 'stored-new', 'stored-old'],
+        '': [],
+        [FLAT_SESSION_ORDER_KEY]: ['kept', 'stored-new', 'stored-old'],
+      },
+    })
+    expect(archivedOrder()).toEqual(['stored-new', 'stored-old'])
+
+    pick('已归档视图选项', '最近更新')
+    pick('视图选项', '手动排序')
+    expect(b.store.getSnapshot()).toMatchObject({
+      orderBy: 'manual',
+      archivedOrderBy: 'updated',
+      archivedSessionOrderByAccount: {},
+    })
+    expect(archivedOrder()).toEqual(['stored-new', 'stored-old'])
+    expect(b.store.getSnapshot().sessionOrderByAccount).toMatchObject({
+      alpha: ['kept', 'stored-new', 'stored-old'],
+    })
   })
 
   it('toggles archived selection with Ctrl and extends it with Shift', () => {

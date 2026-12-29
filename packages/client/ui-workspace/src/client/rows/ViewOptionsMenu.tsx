@@ -13,7 +13,7 @@ import css from './WorkspaceBrowser.module.css'
 
 /**
  * Grouping, ordering, and optional archived-filter menu. The archived section shows only the
- * grouping and ordering choices, using the same modes and callbacks as the workspace section.
+ * grouping and ordering choices and passes its own independent modes and callbacks.
  * @param props - current modes, their callbacks, and the locale seat.
  * @returns the view-options trigger and its menu.
  */

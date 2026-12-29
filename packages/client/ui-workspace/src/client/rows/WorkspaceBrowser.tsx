@@ -42,6 +42,8 @@ const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
 const SESSION_WATERMARK_AUTO_MAX = 50
+/** Shared empty manual-order account for persisted views written before the Archived section split. */
+const NO_SESSION_ORDERS: Readonly<Record<string, readonly string[]>> = {}
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
 function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
@@ -930,6 +932,10 @@ export function WorkspaceBrowser({
   const headerActions = wide ? headerActionCount : 0
   const groupBy = useStore(s => s.groupBy)
   const orderBy = useStore(s => s.orderBy)
+  const archivedGroupBy = useStore(s => s.archivedGroupBy ?? 'workspace')
+  const archivedOrderBy = useStore(s => s.archivedOrderBy ?? 'updated')
+  const archivedSessionOrderByAccount = useStore(s => s.archivedSessionOrderByAccount)
+  const archivedOrderAccount = archivedSessionOrderByAccount ?? NO_SESSION_ORDERS
   // Persisted view blobs written before the archived filter existed rehydrate
   // without the field; they read as the default hide-archived view.
   const archivedFilter = useStore(s => s.archivedFilter ?? 'default')
@@ -992,6 +998,26 @@ export function WorkspaceBrowser({
       currentBlank !== undefined && flatMemberIds.includes(currentBlank) ? currentBlank : undefined,
     )
   }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount])
+  const archivedOrderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
+    const memberIds = workspace.sessionIds
+    const baseOrder = archivedOrderBy === 'updated'
+      ? orderByRecency(memberIds, list.byId, orderState.archivedSessionIds)
+      : reconcileManualOrder(memberIds, archivedOrderAccount[workspace.workspaceId], list.byId, orderState)
+    return { ...workspace, sessionIds: baseOrder }
+  }), [archivedOrderAccount, archivedOrderBy, list.byId, orderState, workspaces])
+  const archivedOrderedUngroupedSessionIds = useMemo(() => archivedOrderBy === 'updated'
+    ? orderByRecency(ungroupedMemberIds, list.byId, orderState.archivedSessionIds)
+    : reconcileManualOrder(ungroupedMemberIds, archivedOrderAccount[UNGROUPED_KEY], list.byId, orderState),
+  [archivedOrderAccount, archivedOrderBy, list.byId, orderState, ungroupedMemberIds])
+  const archivedOrderedFlatSessionIds = useMemo(() => archivedOrderBy === 'updated'
+    ? orderByRecency(flatMemberIds, list.byId, orderState.archivedSessionIds)
+    : reconcileManualOrder(flatMemberIds, archivedOrderAccount[FLAT_SESSION_ORDER_KEY], list.byId, orderState),
+  [archivedOrderAccount, archivedOrderBy, flatMemberIds, list.byId, orderState])
+  const archivedActiveSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => Object.fromEntries([
+    ...archivedOrderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
+    [UNGROUPED_KEY, archivedOrderedUngroupedSessionIds] as const,
+    [FLAT_SESSION_ORDER_KEY, archivedOrderedFlatSessionIds] as const,
+  ]), [archivedOrderedFlatSessionIds, archivedOrderedUngroupedSessionIds, archivedOrderedWorkspaces])
   const activeSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => Object.fromEntries([
     ...orderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
     [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
@@ -1243,6 +1269,9 @@ export function WorkspaceBrowser({
   const pickOrder = useCallback((mode: SessionOrderBy): void => {
     actions.setOrderBy(mode, activeSessionOrders)
   }, [actions, activeSessionOrders])
+  const pickArchivedOrder = useCallback((mode: SessionOrderBy): void => {
+    actions.setArchivedOrderBy(mode, archivedActiveSessionOrders)
+  }, [actions, archivedActiveSessionOrders])
   const renderDirectoryFlow = useCallback(
     (owner: DirectoryFlowOwnerProps) => renderSlot('sidebar.workspaces.directoryFlow', owner),
     [renderSlot],
@@ -1479,14 +1508,14 @@ export function WorkspaceBrowser({
         {wide && normalizedQuery === '' && archivedFilter === 'default' && archivedSessionIds.length > 0 && (
           <ArchivedSessions
             list={list}
-            workspaces={orderedWorkspaces}
-            orderedFlatSessionIds={orderedFlatSessionIds}
-            orderedUngroupedSessionIds={orderedUngroupedSessionIds}
-            groupBy={groupBy}
-            orderBy={orderBy}
+            workspaces={archivedOrderedWorkspaces}
+            orderedFlatSessionIds={archivedOrderedFlatSessionIds}
+            orderedUngroupedSessionIds={archivedOrderedUngroupedSessionIds}
+            groupBy={archivedGroupBy}
+            orderBy={archivedOrderBy}
             rowState={rowState}
-            setGroupBy={actions.setGroupBy}
-            setOrderBy={pickOrder}
+            setGroupBy={actions.setArchivedGroupBy}
+            setOrderBy={pickArchivedOrder}
             useSessionStatus={useSessionStatus}
             useSessionAccess={useSessionAccess}
             useWorkspaceAccess={useWorkspaceAccess}

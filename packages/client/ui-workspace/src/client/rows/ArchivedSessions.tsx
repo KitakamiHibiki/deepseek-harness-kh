@@ -1,7 +1,7 @@
 /**
- * Dedicated archived-session section below the workspace list. It reuses the workspace grouping
- * and ordering modes, limits rows to archived Sessions, and turns Ctrl/Meta and Shift clicks into
- * a selection that the toolbar applies to archived-capable actions in batch.
+ * Dedicated archived-session section below the workspace list. It owns its grouping and ordering
+ * modes independently of the workspace list, limits rows to archived Sessions, and turns Ctrl/Meta
+ * and Shift clicks into a selection that the toolbar applies to archived-capable actions in batch.
  */
 import { type CSSProperties, type MouseEvent, type ReactNode, useCallback, useMemo, useState } from 'react'
 import clsx from 'clsx'
@@ -53,7 +53,7 @@ const noopCreate = (): void => {}
 
 /**
  * Render the archived section: its own group/order menu, selection toolbar, and archived-only rows.
- * @param props - archived rows, shared viewing modes, selection actions, and row renderers.
+ * @param props - archived rows, section viewing modes, selection actions, and row renderers.
  * @returns the archived section element.
  */
 export function ArchivedSessions({
