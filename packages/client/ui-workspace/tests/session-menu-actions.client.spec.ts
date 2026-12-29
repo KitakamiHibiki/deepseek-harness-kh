@@ -36,7 +36,7 @@ function bench() {
     copySessionId: vi.fn(async () => {}), markSession: vi.fn(), requestArchivedRename: vi.fn(),
     requestArchivedDelete: vi.fn(), forkSessions: vi.fn(async () => []), copySessionIds: vi.fn(async () => {}),
     unarchiveSessions: vi.fn(async () => []) }
-  const fiber = ctx.plugin({ apply: (plugin: Context) => { registerSessionMenus(plugin, actions) } })
+  const fiber = ctx.use({ apply: (plugin: Context) => { registerSessionMenus(plugin, actions) } })
   const target = { kind: 'session' as const, value: { sessionId: brandString<SessionId>('background'), displayTitle: 'Background' } }
   const open = () => registry.resolve(target)
   return { ctx, fiber, registry, locale, list, status, access, actions, target, open }
