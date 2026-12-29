@@ -83,6 +83,8 @@ jobs:
     name: Windows installer + portable
     runs-on: windows-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -206,3 +208,57 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           compression-level: 0
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw -Encoding UTF8 'apps/desktop/package.json' | ConvertFrom-Json).version
+          $root = 'apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts'
+          $installer = Join-Path $root "deepseek-harness-$version-win-x64-unsigned.exe"
+          $portable = Join-Path $root "deepseek-harness-$version-win-x64-unsigned-portable.zip"
+          $checksums = Join-Path $root 'SHA256SUMS.txt'
+          $tag = "v$version"
+          $title = "DeepSeek Harness $version (Windows)"
+          $notesFile = Join-Path $root 'release-notes.md'
+          @(
+            "## DeepSeek Harness $version (Windows fork build)"
+            ""
+            "- Commit: ``$env:GITHUB_SHA``"
+            "- Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            "- Unsigned fork build: no code-signing certificate is applied."
+            ""
+            "### Assets"
+            "- ``deepseek-harness-$version-win-x64-unsigned.exe`` — Windows installer (NSIS)"
+            "- ``deepseek-harness-$version-win-x64-unsigned-portable.zip`` — portable package (extract and run ``DeepSeek Harness.exe``)"
+            "- ``SHA256SUMS.txt`` — SHA-256 checksums"
+            ""
+            "### SHA-256"
+            "``````"
+            (Get-Content -LiteralPath $checksums)
+            "``````"
+          ) | Set-Content -LiteralPath $notesFile -Encoding utf8
+          & gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "updating existing release $tag"
+            & gh release edit $tag --title $title --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed: $LASTEXITCODE" }
+            if ($version.Contains('-')) {
+              & gh release edit $tag --prerelease
+            } else {
+              & gh release edit $tag --latest
+            }
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit flags failed: $LASTEXITCODE" }
+            & gh release upload $tag $installer $portable $checksums --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
+          } else {
+            Write-Host "creating release $tag"
+            $createArgs = @('release', 'create', $tag, $installer, $portable, $checksums, '--title', $title, '--notes-file', $notesFile, '--target', $env:GITHUB_SHA)
+            if ($version.Contains('-')) { $createArgs += '--prerelease' }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
+          }
+          Write-Host "published: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$tag"
