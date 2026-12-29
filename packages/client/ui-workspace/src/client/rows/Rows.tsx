@@ -444,7 +444,7 @@ export function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
  */
 export function SessionNodeItem({
   node, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuOpener,
-  useContextMenu, onReveal, drag, selection, home, useSessionAccess, t,
+  useContextMenu, onReveal, drag, selection, contextMenuSessionIds, home, useSessionAccess, t,
 }: {
   useContextMenu: WorkspaceBrowserProps['useContextMenu']
   renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
@@ -464,6 +464,8 @@ export function SessionNodeItem({
     readonly selected: boolean
     readonly onSelect: (id: SessionNode['id'], event: MouseEvent<HTMLDivElement>) => void
   } | undefined
+  /** Selected archived Sessions the row's context menu targets when the row belongs to a multi-selection. */
+  contextMenuSessionIds?: readonly SessionNode['id'][] | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
   home?: string | undefined
   t: RowTranslate
@@ -478,6 +480,9 @@ export function SessionNodeItem({
   const title = displayTitle(node, t)
   const selected = node.id === currentId
   const selectionSelected = selection?.selected === true
+  const contextMenuTarget = contextMenuSessionIds !== undefined && contextMenuSessionIds.length > 1
+    ? { kind: 'archivedSelection' as const, value: { sessionIds: contextMenuSessionIds } }
+    : { kind: 'session' as const, value: { sessionId: node.id, displayTitle: row.title } }
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
   const showStatus = primaryStatus.state !== 'idle'
@@ -540,7 +545,7 @@ export function SessionNodeItem({
         }
         onOpen(node.id)
       }}
-      {...getTriggerProps(row.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } }, { onKeyDown: (event) => {
+      {...getTriggerProps(row.blank ? undefined : contextMenuTarget, { onKeyDown: (event) => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         event.preventDefault()
@@ -620,7 +625,7 @@ export function SessionNodeItem({
       {!row.blank && (
         <span className={css.rowActions} onClick={(e) => { e.stopPropagation() }}>
           {renderFactorySlot('contextMenu.button', {
-            target: { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } },
+            target: contextMenuTarget,
             label: t('actions.session.aria', { name: title }),
             size: 'row',
             opener: menuOpener,

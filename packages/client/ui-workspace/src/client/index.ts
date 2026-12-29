@@ -238,6 +238,18 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
       console.warn('session unarchive rejected:', reason)
     })
   }
+  const unarchiveSessions = async (sessionIds: readonly SessionId[]): Promise<readonly SessionId[]> => {
+    const failed: SessionId[] = []
+    for (const sessionId of sessionIds) {
+      try {
+        await uiWorkspace.unarchiveSession(sessionId)
+      } catch (reason: unknown) {
+        failed.push(sessionId)
+        console.warn('session unarchive rejected:', reason)
+      }
+    }
+    return failed
+  }
   const renameSession: SessionRenameDialogInjected['renameSession'] = async (sessionId, title) => {
     const result = await sessions.using(
       sessionId,
@@ -522,7 +534,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   }, SessionMenu))
   registerSessionMenus(ctx, {
     ...pinInjected(), ...archiveInjected(), ...deleteInjected(), ...renameInjected(), ...forkInjected(), ...sessionIdInjected(),
-    markSession,
+    markSession, requestArchivedRename, requestArchivedDelete, forkSessions, copySessionIds, unarchiveSessions,
   })
   ctx.slots.inject('sidebar.workspaces.session.row.action', function* () {
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.row.action', id: 'archive', order: 100, locale: NS, inject: archiveInjected }, ArchiveSessionRowButton)

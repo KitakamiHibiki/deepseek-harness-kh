@@ -7,14 +7,21 @@ import type { MenuAction, MenuContribution, ContextMenuTargetMap } from '@deepse
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {
-  ArchiveSessionInjected, DeleteSessionInjected, ForkSessionInjected, PinSessionInjected, RenameSessionInjected,
-  SessionIdInjected,
+  ArchiveSessionInjected, ArchivedSessionReference, DeleteSessionInjected, ForkSessionInjected, PinSessionInjected,
+  RenameSessionInjected, SessionIdInjected,
 } from '../contract/slots.ts'
 
 type Actions = Omit<PinSessionInjected & ArchiveSessionInjected, 'hooks'>
   & DeleteSessionInjected
   & ForkSessionInjected & RenameSessionInjected & SessionIdInjected
-  & { readonly markSession: (sessionId: SessionId, unread: boolean) => void }
+  & {
+    readonly markSession: (sessionId: SessionId, unread: boolean) => void
+    readonly requestArchivedRename: (sessionIds: readonly SessionId[], currentTitle: string) => void
+    readonly requestArchivedDelete: (sessions: readonly ArchivedSessionReference[]) => void
+    readonly forkSessions: (sessionIds: readonly SessionId[]) => Promise<readonly SessionId[]>
+    readonly copySessionIds: (sessionIds: readonly SessionId[]) => Promise<void>
+    readonly unarchiveSessions: (sessionIds: readonly SessionId[]) => Promise<readonly SessionId[]>
+  }
 
 /**
  * Register built-in actions while retaining the legacy Slot for external components.
@@ -41,8 +48,25 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
   }
   const allowed = (target: ContextMenuTargetMap['session'], action: RemoteEndpoint): boolean =>
     ctx.remoteAccess.source('session', target.sessionId, action).getSnapshot()
+  const allowedAll = (sessionIds: readonly SessionId[], action: RemoteEndpoint): boolean =>
+    sessionIds.every(sessionId => ctx.remoteAccess.source('session', sessionId, action).getSnapshot())
   const archived = (target: ContextMenuTargetMap['session']): boolean =>
     ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(target.sessionId)
+  const registerSelection = (
+    id: string,
+    order: number,
+    endpoints: readonly RemoteEndpoint[],
+    resolve: (sessionIds: readonly SessionId[]) => readonly MenuAction[],
+  ): void => {
+    ctx.effect(() => ctx.contextMenus.register({
+      id: `archivedSelection.${id}`, target: 'archivedSelection', order,
+      observe: ({ sessionIds }) => [
+        ctx.workspaces.list, ctx.sessions.list, ctx.locale,
+        ...sessionIds.flatMap(sessionId => endpoints.map(action => ctx.remoteAccess.source('session', sessionId, action))),
+      ],
+      resolve: ({ sessionIds }) => resolve(sessionIds),
+    }), `ui-workspace: archived selection ${id} menu`)
+  }
   register('pin', 100, ['workspace/pinSession', 'workspace/unpinSession'], (target) => {
     const pinned = ctx.workspaces.list.getSnapshot().pinnedSessionIds.includes(target.sessionId)
     if (archived(target) || !allowed(target, pinned ? 'workspace/unpinSession' : 'workspace/pinSession')) return []
@@ -96,6 +120,38 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
       id: 'delete', label: t('menu.deleteSession'), icon: { key: 'workspace.delete' },
       danger: true, separatorBefore: true, afterContent: true,
       run: () => { actions.requestSessionDelete(target.sessionId, target.displayTitle) },
+    }]
+  })
+  registerSelection('rename', 200, ['session/rename'], sessionIds =>
+    sessionIds.length > 1 && allowedAll(sessionIds, 'session/rename') ? [{
+      id: 'rename', label: t('menu.renameSessions'), icon: { key: 'workspace.rename' },
+      run: () => { actions.requestArchivedRename(sessionIds, '') },
+    }] : [])
+  registerSelection('fork', 300, ['session/fork'], sessionIds =>
+    sessionIds.length > 1 && allowedAll(sessionIds, 'session/fork') ? [{
+      id: 'fork', label: t('menu.forkSessions'), icon: { key: 'workspace.fork' },
+      run: () => { void actions.forkSessions(sessionIds) },
+    }] : [])
+  registerSelection('id', 450, [], sessionIds => sessionIds.length > 1 ? [{
+    id: 'copy', label: t('menu.copySessionIds'), icon: { key: 'workspace.copy' }, separatorBefore: true,
+    run: () => actions.copySessionIds(sessionIds),
+  }] : [])
+  registerSelection('archive', 600, ['workspace/unarchiveSession'], sessionIds =>
+    sessionIds.length > 1 && allowedAll(sessionIds, 'workspace/unarchiveSession') ? [{
+      id: 'unarchive', label: t('menu.unarchiveSessions'), icon: { key: 'workspace.unarchive' }, separatorBefore: true,
+      run: () => { void actions.unarchiveSessions(sessionIds) },
+    }] : [])
+  registerSelection('delete', 700, ['workspace/deleteSession'], (sessionIds) => {
+    if (sessionIds.length <= 1 || !allowedAll(sessionIds, 'workspace/deleteSession')) return []
+    const sessionsById = ctx.sessions.list.getSnapshot().byId
+    const sessions = sessionIds.map((sessionId) => {
+      const title = sessionsById[sessionId]?.title?.trim() ?? ''
+      return { sessionId, displayTitle: title === '' ? t('session.untitled') : title }
+    })
+    return [{
+      id: 'delete', label: t('menu.deleteSessions'), icon: { key: 'workspace.delete' },
+      danger: true, separatorBefore: true,
+      run: () => { actions.requestArchivedDelete(sessions) },
     }]
   })
 }

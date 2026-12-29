@@ -243,6 +243,7 @@ export function ArchivedSessions({
       useContextMenuOpener={useContextMenuOpener}
       useSessionAccess={useSessionAccess}
       selection={{ selected: activeSelected.has(node.id), onSelect: handleSelect }}
+      contextMenuSessionIds={activeSelected.has(node.id) && activeSelectedIds.length > 1 ? activeSelectedIds : undefined}
       home={home}
       t={t}
     />

@@ -802,6 +802,66 @@ describe('ui-workspace apply', () => {
     expect(writeText).toHaveBeenCalledWith('one\ntwo')
   })
 
+  it('resolves archived selection context-menu actions against every selected Session', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['one', 'two'])], [sid('one'), sid('two')]))
+    b.setSessions(sessionState([
+      { ...summary('one', 2), title: 'One' },
+      { ...summary('two', 1), title: 'Two' },
+    ]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const rename = faceOf(entry(b.slots, 'shell.overlay', 'workspace.archived-rename')) as ArchivedBatchRenameInjected
+    const deletion = faceOf(entry(b.slots, 'shell.overlay', 'workspace.archived-delete')) as ArchivedBatchDeleteInjected
+    const target = { kind: 'archivedSelection', value: { sessionIds: [sid('one'), sid('two')] } } as const
+    const menu = () => b.ctx.contextMenus.resolve(target)
+    const initial = menu()
+    expect(initial.source.getSnapshot().map(action => action.id)).toEqual([
+      'archivedSelection.rename/rename',
+      'archivedSelection.fork/fork',
+      'archivedSelection.id/copy',
+      'archivedSelection.archive/unarchive',
+      'archivedSelection.delete/delete',
+    ])
+    expect(initial.source.getSnapshot().map(action => action.label)).toEqual([
+      '重命名所选会话', '分叉所选会话', '复制所选 Session ID', '取消归档所选会话', '删除所选会话',
+    ])
+    initial.dispose()
+    const run = (id: string): void => { menu().select(id) }
+
+    run('archivedSelection.rename/rename')
+    expect(rename.hooks.archivedRenameRequest.getSnapshot()).toEqual({
+      sessionIds: [sid('one'), sid('two')], currentTitle: '',
+    })
+    rename.settleArchivedRename()
+
+    run('archivedSelection.delete/delete')
+    expect(deletion.hooks.archivedDeleteRequest.getSnapshot()).toEqual({
+      sessions: [
+        { sessionId: sid('one'), displayTitle: 'One' },
+        { sessionId: sid('two'), displayTitle: 'Two' },
+      ],
+    })
+    deletion.settleArchivedDelete()
+
+    const unarchiveSession = vi.spyOn(b.ctx.uiWorkspace, 'unarchiveSession').mockResolvedValue(undefined)
+    run('archivedSelection.archive/unarchive')
+    await vi.waitFor(() => {
+      expect(unarchiveSession.mock.calls.map(call => call[0])).toEqual([sid('one'), sid('two')])
+    })
+
+    const forkSession = vi.spyOn(b.ctx.uiWorkspace, 'forkSession').mockResolvedValue(sid('forked'))
+    run('archivedSelection.fork/fork')
+    await vi.waitFor(() => { expect(forkSession).toHaveBeenCalledTimes(2) })
+
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.stubGlobal('document', {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    run('archivedSelection.id/copy')
+    await vi.waitFor(() => { expect(writeText).toHaveBeenCalledWith('one\ntwo') })
+  })
+
   it.each(['absent', 'cold', 'loading', 'error', 'closed'] as const)(
     'forks a %s source without opening it locally', async (state) => {
       const b = await bench()

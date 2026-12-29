@@ -1337,6 +1337,37 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByRole('toolbar', { name: '已归档会话批量操作' })).toBeNull()
   })
 
+  it('targets the archived selection from a selected row context menu', () => {
+    const openMenu = vi.fn()
+    mount({
+      useContextMenu: contextMenuHook(openMenu),
+      useSessions: hook(sessionState([summary('a', 3), summary('b', 2), summary('c', 1)])),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['a', 'b', 'c'])],
+        [sid('a'), sid('b'), sid('c')],
+      )),
+    })
+    const archived = () => screen.getByRole('tree', { name: '已归档' })
+    const row = (id: string) => within(archived()).getByText(id).closest('[role="treeitem"]') as HTMLElement
+    fireEvent.click(row('a'), { ctrlKey: true })
+    fireEvent.click(row('c'), { shiftKey: true })
+
+    fireEvent.contextMenu(row('a'))
+    expect(openMenu.mock.calls.at(-1)?.[0]).toEqual({
+      kind: 'archivedSelection', value: { sessionIds: [sid('a'), sid('b'), sid('c')] },
+    })
+
+    fireEvent.click(row('b'), { ctrlKey: true })
+    fireEvent.contextMenu(row('b'))
+    expect(openMenu.mock.calls.at(-1)?.[0]).toEqual({
+      kind: 'session', value: { sessionId: sid('b'), displayTitle: 'b' },
+    })
+    fireEvent.contextMenu(row('a'))
+    expect(openMenu.mock.calls.at(-1)?.[0]).toEqual({
+      kind: 'archivedSelection', value: { sessionIds: [sid('a'), sid('c')] },
+    })
+  })
+
   it('batch-unarchives every selected archived Session', async () => {
     const unarchiveSession = vi.fn<WorkspaceBrowserProps['unarchiveSession']>(async () => {})
     mount({

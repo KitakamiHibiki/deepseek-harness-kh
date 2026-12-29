@@ -101,7 +101,17 @@ describe('web e2e: archived selection sections', () => {
     for (const id of ids) await scaffold.ctx.workspaceRegistry.archiveSession(id)
     await expect.poll(() => rowIn(archivedTree(), TITLES[1]!).count(), { timeout: 10_000 }).toBe(1)
     await selectRange()
-    await toolbar.getByRole('button', { name: 'Delete session', exact: true }).click()
+    await rowIn(archivedTree(), TITLES[0]!).click({ button: 'right' })
+    for (const label of [
+      'Rename selected sessions', 'Fork selected sessions', 'Copy selected Session IDs',
+      'Unarchive selected sessions', 'Delete selected sessions',
+    ]) {
+      await expect.poll(
+        () => page.getByRole('menuitem', { name: label, exact: true }).count(),
+        { timeout: 10_000 },
+      ).toBe(1)
+    }
+    await page.getByRole('menuitem', { name: 'Delete selected sessions', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Permanently delete selected sessions?' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
