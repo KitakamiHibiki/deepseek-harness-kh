@@ -378,6 +378,20 @@ describe('Chat inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('repairs a leading slash before a Windows drive in a message file link', async () => {
+    const b = await bench()
+    const { injected } = b.chatViewApi(b.rootReference)
+    await b.runtime.sessions.setProjection(ROOT, 'workingDirectory', 'E:\\AIGC')
+    await injected.openFile('/E:/AIGC/模型与可用LoRA列表.md')
+    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith(
+      'dsh-resource://file/session/root-1/E:/AIGC/%E6%A8%A1%E5%9E%8B%E4%B8%8E%E5%8F%AF%E7%94%A8LoRA%E5%88%97%E8%A1%A8.md',
+    )
+    await injected.openFile('E:/AIGC/模型与可用LoRA列表.md')
+    expect(b.sidebarRight.openResource).toHaveBeenCalledTimes(2)
+    expect(b.sidebarRight.openResource.mock.calls[0]).toEqual(b.sidebarRight.openResource.mock.calls[1])
+    await b.runtime.dispose()
+  })
+
   it('opens message HTTP(S) links in Sidebar Browser tabs', async () => {
     const b = await bench()
     const { injected } = b.chatViewApi(b.rootReference)

@@ -82,6 +82,20 @@ describe('Workspace path helpers', () => {
     expect(resolveWorkspacePath('C:/work/', 'src/a.ts')).toBe('C:/work/src/a.ts')
   })
 
+  it('repairs a Windows drive path written with leading separators against a Windows Workspace', () => {
+    expect(resolveWorkspacePath('E:\\AIGC', '/E:/AIGC/模型与可用LoRA列表.md')).toBe('E:/AIGC/模型与可用LoRA列表.md')
+    expect(resolveWorkspacePath('E:\\AIGC', '\\\\E:\\AIGC\\a.md')).toBe('E:\\AIGC\\a.md')
+    expect(resolveWorkspacePath('E:\\AIGC', '//E:/AIGC/a.md')).toBe('E:/AIGC/a.md')
+    expect(resolveWorkspacePath('\\\\server\\share', '/E:/AIGC/a.md')).toBe('E:/AIGC/a.md')
+    expect(fileAddressFor('s', 'E:\\AIGC', '/E:/AIGC/模型与可用LoRA列表.md'))
+      .toBe('dsh-resource://file/session/s/E:/AIGC/%E6%A8%A1%E5%9E%8B%E4%B8%8E%E5%8F%AF%E7%94%A8LoRA%E5%88%97%E8%A1%A8.md')
+  })
+
+  it('leaves drive-looking paths alone when the Workspace is not Windows', () => {
+    expect(resolveWorkspacePath('/w', '/E:/AIGC/a.md')).toBe('/E:/AIGC/a.md')
+    expect(resolveWorkspacePath(undefined, '/E:/AIGC/a.md')).toBe('/E:/AIGC/a.md')
+  })
+
   it('abbreviates only descendants of a POSIX home', () => {
     expect(abbreviateHomePath('/Users/u', '/Users/u')).toBe('~')
     expect(abbreviateHomePath('/Users/u/', '/Users/u')).toBe('~')

@@ -35,6 +35,19 @@ function isWindowsStylePath(value: string): boolean {
 }
 
 /**
+ * Drop URL-style leading separators before a Windows drive letter when the Workspace root uses Windows syntax.
+ * Markdown links commonly spell a Windows absolute path as `/E:/work/a.md`; the Host would resolve the leading
+ * separator against its current drive instead of the named drive.
+ * @param cwd - Session Workspace root, when known.
+ * @param path - Authored path.
+ * @returns The path with leading separators removed before a drive letter when `cwd` is Windows-style, otherwise unchanged.
+ */
+function normalizeWindowsDrivePath(cwd: string | undefined, path: string): string {
+  if (cwd === undefined || !isWindowsStylePath(cwd)) return path
+  return path.replace(/^[\\/]+([A-Za-z]:)(?=[\\/])/, '$1')
+}
+
+/**
  * Whether a path is absolute in either spelling the Host accepts: POSIX (`/a/b`) or Windows drive or UNC.
  * @param path - the path to classify.
  * @returns `true` for an absolute path; `false` for a Workspace-relative one.
@@ -46,15 +59,17 @@ export function isAbsoluteWorkspacePath(path: string): boolean {
 /**
  * Resolve a Workspace-relative path into the Host-facing spelling used by path operations.
  * @param cwd - Session Workspace root, when known.
- * @param path - Absolute or Workspace-relative path; leading `./` segments are dropped when joining.
+ * @param path - Absolute or Workspace-relative path; leading `./` segments are dropped when joining. With a
+ *   Windows `cwd`, leading separators before a drive letter are dropped first so `/E:/work/a.md` keeps its drive.
  * @returns an absolute path when a Workspace root is available, otherwise the original path.
  */
 export function resolveWorkspacePath(cwd: string | undefined, path: string): string {
-  if (isAbsoluteWorkspacePath(path)) return path
-  if (cwd === undefined || cwd === '') return path
+  const normalized = normalizeWindowsDrivePath(cwd, path)
+  if (isAbsoluteWorkspacePath(normalized)) return normalized
+  if (cwd === undefined || cwd === '') return normalized
   const separator = isWindowsStylePath(cwd) && cwd.includes('\\') ? '\\' : '/'
   const base = cwd.replace(/[/\\]+$/, '')
-  const relative = path.replace(/^(?:\.?[/\\])+/, '')
+  const relative = normalized.replace(/^(?:\.?[/\\])+/, '')
   return `${base}${separator}${relative}`
 }
 
